@@ -7,6 +7,7 @@ import { createArmRig } from "./arms3d.js";
 import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, tellReady, OBS } from "./link.js";
 import { createRemote, share, setReact } from "./remote.js";
 import { createMood } from "./mood.js";
+import { createMoodReport } from "./emotion.js";
 import { createWatch, createSleep, createZzz } from "./afk.js";
 import { createPlace } from "./place.js";
 import { power, setPower, createGate, createMeter } from "./power.js";
@@ -35,6 +36,7 @@ const zoom = () => (OBS ? 1 : settings.zoom);
 let settings = { background: "dark", hands: false, zoom: 1, view: "portrait" };
 const sleep = createSleep();
 let afk = null;
+let faceMood = "neutral"; // was der Server als erkannt kennt
 
 const $ = (id) => document.getElementById(id);
 const wrap = $("scene-wrap");
@@ -308,7 +310,8 @@ function maybeDrawDebug(ts) {
     `yaw ${(v.yaw.v * deg).toFixed(1)}° pitch ${(v.pitch.v * deg).toFixed(1)}° roll ${(v.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${v.jaw.v.toFixed(2)} smile ${v.smile.v.toFixed(2)} blink L${v.blinkL.v.toFixed(2)} R${v.blinkR.v.toFixed(2)}\n` +
     `Blick ${v.gazeX.v.toFixed(2)}/${v.gazeY.v.toFixed(2)}\n` +
-    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${v.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}`;
+    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${v.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}` +
+    (tracker.emotion ? `\nMiene ${tracker.emotion.name} | ${Object.entries(tracker.emotion.scores).map(([m, v]) => `${m} ${v.toFixed(2)}`).join(" ")} | ab ${(0.75 - 0.5 * (settings.mood_sense ?? 0.6)).toFixed(2)}${settings.neutral_face?.length ? "" : " | nicht kalibriert"}` : "");
 }
 
 // Abstand, bei dem der ganze Körper mit etwas Luft zum Springen ins Bild passt
@@ -332,6 +335,7 @@ const tracker = (OBS ? createRemote : createTracker)({
   onUpdate: (ts) => {
     if (obsOpen) share(tracker, handTracker.hands, ts); // läuft immer, auch wenn dieses Fenster seltener zeichnet
     watch?.(ts, settings, afk);
+    report?.(ts, settings, faceMood);
     if (!due(ts, power.draw)) return;
     drawn.hit(ts);
     const dt = Math.min((ts - lastTs) / 1000 || 0, 0.1);
@@ -367,6 +371,7 @@ const tracker = (OBS ? createRemote : createTracker)({
 });
 
 const watch = OBS ? null : createWatch(tracker);
+const report = OBS ? null : createMoodReport(tracker);
 
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
 
@@ -395,6 +400,7 @@ const change = connect("3d", tracker, (state) => {
   usePower(settings.power);
   if (OBS) setReact((react = settings.react_3d));
   currentMood = state.mood;
+  faceMood = state.faceMood;
   setAfk(state.afk);
   place.set(settings.place_3d);
   applyBackground(settings.background, tracker.running);
@@ -471,6 +477,6 @@ onCommand((c) => {
 
 function calibrate() {
   const pose = tracker.pose;
-  if (pose) save({ calibration: pose });
+  if (pose) save({ calibration: pose, neutral_face: tracker.emotion.neutral });
   sendCommand({ calibrated: !!pose });
 }

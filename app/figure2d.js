@@ -11,6 +11,10 @@ export function createFigure(box, svg) {
   let phase = 0;
   let last = 0;
   let rig = null;
+  let shownSlot = null;
+  let group = null; // Bilder der Stimmung, die gerade zu sehen ist
+  let warmUntil = 0;
+  let nextWarm = 0;
 
   async function loadRig(url, key) {
     try {
@@ -23,8 +27,21 @@ export function createFigure(box, svg) {
     }
   }
 
+  // Animationen als eigene Kopie laden. Sonst teilt der Browser sie mit der Vorschau im Dashboard, und die läuft schon.
+  let copies = [];
+  async function load(img, url, key) {
+    if (img.anim) {
+      const blob = await (await fetch(url)).blob();
+      if (key !== current) return;
+      copies.push((url = URL.createObjectURL(blob)));
+    }
+    img.src = url;
+    await img.decode();
+  }
+
   const api = {
     active: false,
+    ready: Promise.resolve(),
 
     show(id, images) {
       const key = id + Object.values(images || {}).join();
@@ -33,9 +50,12 @@ export function createFigure(box, svg) {
       api.active = id !== "builtin/comic";
       box.hidden = !api.active;
       svg.classList.toggle("figure-mode", api.active);
-      box.replaceChildren();
       rig = null;
+      shownSlot = group = null;
       for (const k of Object.keys(imgs)) delete imgs[k];
+      const old = copies;
+      copies = [];
+      const loading = [];
       for (const [slot, url] of Object.entries(images || {})) {
         if (slot === "rig") {
           loadRig(url, key);
@@ -43,9 +63,15 @@ export function createFigure(box, svg) {
         }
         imgs[slot] = new Image();
         imgs[slot].alt = "";
-        imgs[slot].src = url;
-        box.append(imgs[slot]);
+        imgs[slot].anim = new URLSearchParams(url).get("anim");
+        loading.push(load(imgs[slot], url, key));
       }
+      // Alle auf einmal einsetzen, sonst starten die Animationen versetzt. So lange bleibt die alte Figur stehen.
+      const list = Object.values(imgs);
+      api.ready = Promise.allSettled(loading).then(() => {
+        if (key === current && !rig) box.replaceChildren(...list);
+        old.forEach((u) => URL.revokeObjectURL(u));
+      });
     },
 
     // m: Regler aus dem Dashboard, jeweils 0 (aus) bis 2 (stark)
@@ -66,7 +92,31 @@ export function createFigure(box, svg) {
       const has = (end) => (own ? imgs[`${own}_${end}`] && `${own}_${end}` : imgs[end] && end);
       const slot = (sleeping && "afk") || (talking && closed && has("both")) || (talking && has("mouth")) || (closed && has("blink")) || own || "normal";
       if (rig) rig.draw(ts, talking, closed, m.bounce);
-      for (const [k, img] of Object.entries(imgs)) img.classList.toggle("on", k === slot);
+      // Der Browser startet eine Animation erst, wenn sie gezeichnet wird. Damit Mund auf und Mund zu im Takt
+      // bleiben, zeichnet er alle Bilder der Stimmung anfangs und dann jede Minute kurz mit, unsichtbar klein.
+      const now = own || "normal";
+      if (now !== group) {
+        group = now;
+        warmUntil = ts + 5000;
+        nextWarm = ts + 60000;
+      } else if (ts > nextWarm) {
+        warmUntil = ts + 500;
+        nextWarm = ts + 60000;
+      }
+      const mates = own ? [own, own + "_mouth", own + "_blink", own + "_both"] : ["normal", "mouth", "blink", "both"];
+      for (const [k, img] of Object.entries(imgs)) {
+        img.classList.toggle("on", k === slot);
+        img.classList.toggle("warm", k !== slot && img.anim === "loop" && ts < warmUntil && mates.includes(k));
+      }
+      // Was nur einmal läuft, fängt bei jedem Zeigen von vorn an
+      if (slot !== shownSlot) {
+        const img = imgs[(shownSlot = slot)];
+        if (img?.anim === "once") {
+          const src = img.src;
+          img.src = "";
+          img.src = src;
+        }
+      }
 
       // Beim Reden hüpfen und schwingen, danach weich auslaufen
       energy += ((talking ? 1 : 0) - energy) * (1 - Math.exp(-dt * (talking ? 14 : 5)));

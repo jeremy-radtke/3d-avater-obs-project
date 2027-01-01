@@ -49,6 +49,7 @@ In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
 - `app/mic.js`, `vowels.js`: Mundbewegung über das Mikrofon
 - `app/motion.js`: Laufen und Emotes
 - `app/mood.js`: Stimmungen
+- `app/emotion.js`: Stimmung am Gesicht erkennen
 - `app/afk.js`: AFK erkennen und schlafen
 - `app/place.js`: Platz in der OBS-Szene
 - `app/obs.html`, `obs.js`: gemeinsame OBS-Quelle, lädt 2D und 3D nach Bedarf

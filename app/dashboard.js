@@ -10,6 +10,7 @@ let windows = [];
 let settings = null;
 let has3d = false;
 let mood = "neutral";
+let byHand = false; // von Hand gewählt statt am Gesicht erkannt
 let micLive = false;
 let testMic = null; // eigenes Mikrofon nur für den Test im Dashboard
 let testTimer = null;
@@ -72,7 +73,9 @@ function show(state) {
   renderPreview();
 
   mood = state.mood;
+  byHand = state.moodByHand;
   showMood();
+  showAutoMood(state);
   showAfk(state.afk);
   showKeys(state.hotkeys);
   // Schon vor Version 1.12 angelegte Quellen zeigen fest 2D oder 3D
@@ -540,7 +543,7 @@ $("calibrate").onclick = async () => {
   if (!$("live").classList.contains("on") || !settings.camera) return say("calibrateMessage", "Erst das Avatar-Fenster mit Kamera starten.", true);
   $("calibrate").disabled = true;
   for (const n of [3, 2, 1]) {
-    say("calibrateMessage", `Setz dich normal hin und schau auf deinen Bildschirm … ${n}`);
+    say("calibrateMessage", `Setz dich normal hin und schau entspannt auf deinen Bildschirm … ${n}`);
     await new Promise((r) => setTimeout(r, 1000));
   }
   $("calibrate").disabled = false;
@@ -549,10 +552,10 @@ $("calibrate").onclick = async () => {
 };
 function calibrated(ok) {
   clearTimeout(calibrateTimer);
-  say("calibrateMessage", ok ? "Kalibriert. So sitzt du jetzt gerade." : "Dein Gesicht war nicht zu sehen, bitte nochmal.", !ok);
+  say("calibrateMessage", ok ? "Kalibriert. Das ist jetzt deine normale Haltung und Miene." : "Dein Gesicht war nicht zu sehen, bitte nochmal.", !ok);
 }
 $("uncalibrate").onclick = () => {
-  change({ calibration: [0, 0, 0, 0, 0] });
+  change({ calibration: [0, 0, 0, 0, 0], neutral_face: [] });
   say("calibrateMessage", "Zurückgesetzt.");
 };
 
@@ -560,6 +563,7 @@ $("uncalibrate").onclick = () => {
 
 const act = (action) => post("/api/command", { do: action }).then((r) => {
   mood = r.mood;
+  byHand = r.moodByHand;
   showMood();
   showAfk(r.afk);
 }).catch((err) => say("message", err.message, true));
@@ -594,6 +598,23 @@ function showMood() {
   }
 }
 document.querySelectorAll("[data-mood]").forEach((b) => (b.onclick = () => act("mood:" + b.dataset.mood)));
+
+// Stimmung am Gesicht erkennen
+function showAutoMood(state) {
+  $("auto_mood").checked = settings.auto_mood;
+  $("autoBox").hidden = !settings.auto_mood;
+  if (!$("mood_sense").matches(":active")) $("mood_sense").value = settings.mood_sense;
+  document.querySelector("output[for=mood_sense]").textContent = Math.round($("mood_sense").value * 100) + " %";
+  const name = (m) => MOODS.find(([k]) => k === m)?.[1];
+  const live = state.windows.some((w) => w.camera);
+  $("autoState").textContent = !settings.camera || !live ? "Braucht ein offenes Avatar-Fenster mit Kamera."
+    : byHand ? `„${name(mood)}“ ist von Hand gewählt und bleibt, bis du auf Neutral gehst.`
+    : `Gerade erkannt: ${name(state.faceMood)}.`;
+  $("autoCal").hidden = settings.neutral_face.length > 0;
+}
+$("auto_mood").onchange = (e) => change({ auto_mood: e.target.checked });
+$("mood_sense").oninput = () => (document.querySelector("output[for=mood_sense]").textContent = Math.round($("mood_sense").value * 100) + " %");
+$("mood_sense").onchange = (e) => change({ mood_sense: Number(e.target.value) });
 
 // AFK
 const seconds = (s) => (s < 60 ? `${s} Sekunden` : `${String(Math.round((s / 60) * 10) / 10).replace(".", ",")} ${s === 60 ? "Minute" : "Minuten"}`);
@@ -1020,6 +1041,7 @@ function renderFigures() {
       ? "Folgt Mund, Augen, Brauen und Kopf genau."
       : f.images.rig ? "Bewegte Ebenen aus PNGTuber Plus."
       : n === 1 ? "1 Bild, bewegt sich nur als Ganzes." : n + " Bilder, wechselt bei Mund und Augen.";
+    if (Object.values(f.images).some((u) => u.includes("&anim="))) q(".meta").textContent += " Animiert.";
     if (f.images.afk) q(".meta").textContent += " Mit AFK-Bild.";
     if (moods) q(".meta").textContent += moods === 1 ? " Dazu 1 Stimmung." : ` Dazu ${moods} Stimmungen.`;
     q(".moods").hidden = !!(f.builtin || f.images.rig);
@@ -1162,6 +1184,7 @@ async function importFigure(file) {
   try {
     let states = {};
     let guessed = false;
+    let still = 0;
     if (/\.save$/i.test(file.name)) {
       const data = parseSave(await file.text());
       const rig = await createRig(data);
@@ -1170,14 +1193,16 @@ async function importFigure(file) {
       ({ id } = await request("/api/figures?" + new URLSearchParams({ name }), { method: "POST", headers, body: still }));
       await request("/api/figures?" + new URLSearchParams({ id, slot: "rig" }), { method: "POST", headers, body: JSON.stringify(data) });
     } else {
-      const body = (await isVeado(file)) ? JSON.stringify({ states: await readVeado(await file.arrayBuffer()) }) : file;
+      const read = (await isVeado(file)) ? await readVeado(await file.arrayBuffer()) : null;
+      still = read?.still || 0;
+      const body = read ? JSON.stringify({ states: read.states }) : file;
       ({ id, moods: states, guessed } = await request("/api/figures/import?" + new URLSearchParams({ name }), { method: "POST", headers, body }));
     }
     await loadFigures();
     await change({ figure: id });
     // Zeigen, welcher Zustand auf welcher Stimmung gelandet ist
     const extra = MOODS.slice(1).filter(([m]) => m in states).map(([m, label]) => `„${states[m]}“ ist ${label}${settings.keys["mood:" + m] ? ` (${settings.keys["mood:" + m]})` : ""}`);
-    say("figureMessage", `„${name}“ ist da und ausgewählt.` + (extra.length ? ` Zustände: ${extra.join(", ")}.` : "") + " Jetzt oben „2D-Avatar öffnen“.");
+    say("figureMessage", `„${name}“ ist da und ausgewählt.` + (extra.length ? ` Zustände: ${extra.join(", ")}.` : "") + (still ? ` ${still === 1 ? "Eine Animation war" : still + " Animationen waren"} zu groß und ${still === 1 ? "steht" : "stehen"} still (höchstens 300 Bilder und 20 MB).` : "") + " Jetzt oben „2D-Avatar öffnen“.");
     if (guessed) openMoods(id, "Die Datei verrät nicht, welcher Zustand welche Stimmung ist. Ordne sie hier kurz zu.");
   } catch (err) {
     if (id) await request("/api/figures?id=" + encodeURIComponent(id), { method: "DELETE", headers }).catch(() => {});
