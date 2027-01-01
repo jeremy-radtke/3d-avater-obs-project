@@ -48,6 +48,10 @@ function sm(key, target, idle = false) {
 // Hände/Arme können später als weitere Quelle per addTrackingSource angehängt werden.
 const sources = [];
 
+// Ruhehaltung: [yaw, pitch, roll, Blick x, Blick y] wird von allem abgezogen
+let rest = [0, 0, 0, 0, 0];
+const raw = [0, 0, 0, 0, 0];
+
 function faceSource({ g, m }) {
   if (!m) return;
 
@@ -65,9 +69,10 @@ function faceSource({ g, m }) {
   const gazeX = g("eyeLookInLeft") + g("eyeLookOutRight") - g("eyeLookOutLeft") - g("eyeLookInRight");
   const gazeY = g("eyeLookUpLeft") + g("eyeLookUpRight") - g("eyeLookDownLeft") - g("eyeLookDownRight");
 
-  sm("yaw", clamp(yaw, -0.7, 0.7));
-  sm("pitch", clamp(pitch, -0.5, 0.5));
-  sm("roll", clamp(roll, -0.6, 0.6));
+  [yaw, pitch, roll, gazeX / 2, gazeY / 2].forEach((v, i) => (raw[i] += (v - raw[i]) * 0.15));
+  sm("yaw", clamp(yaw - rest[0], -0.7, 0.7));
+  sm("pitch", clamp(pitch - rest[1], -0.5, 0.5));
+  sm("roll", clamp(roll - rest[2], -0.6, 0.6));
   sm("jaw", g("jawOpen"));
   sm("smile", (g("mouthSmileLeft") + g("mouthSmileRight")) / 2);
   sm("blinkL", g("eyeBlinkLeft"));
@@ -77,8 +82,8 @@ function faceSource({ g, m }) {
   sm("browDownR", g("browDownRight"));
   sm("browOuterL", g("browOuterUpLeft"));
   sm("browOuterR", g("browOuterUpRight"));
-  sm("gazeX", clamp(gazeX / 2, -1, 1));
-  sm("gazeY", clamp(gazeY / 2, -1, 1));
+  sm("gazeX", clamp(gazeX / 2 - rest[3], -1, 1));
+  sm("gazeY", clamp(gazeY / 2 - rest[4], -1, 1));
   sm("mouthPucker", g("mouthPucker"));
   sm("mouthFunnel", g("mouthFunnel"));
 }
@@ -150,6 +155,7 @@ MESSAGES.SecurityError = MESSAGES.NotAllowedError;
 MESSAGES.OverconstrainedError = MESSAGES.NotFoundError;
 
 // Empfindlichkeit 0 bis 1 in einen Schwellwert in dB umrechnen
+export const faceValues = () => smooth;
 export const micThreshold = (sensitivity) => -20 - sensitivity * 40;
 
 // Erzeugt den Tracker: Kamera, Mikrofon, Gesichtserkennung, Glättung und rAF-Loop.
@@ -239,6 +245,7 @@ export function createTracker({ video, onUpdate }) {
 
   async function setInput(input) {
     state.input = { ...state.input, ...input };
+    if (input.calibration) rest = input.calibration;
     const fits = state.input.camera === state.camera && (state.input.mouth !== "camera") === mic.on;
     const key = `${state.input.camera} ${state.input.mouth}`;
     if (fits) failed = null;
@@ -257,8 +264,23 @@ export function createTracker({ video, onUpdate }) {
   }
 
   let blinkAt = performance.now() + 3000;
+  let lastFrame = 0;
+  let lastTick = 0;
   function loop(ts) {
     requestAnimationFrame(loop);
+    lastFrame = performance.now();
+    tick(ts);
+  }
+  // Ist das Fenster verdeckt, hält der Browser das Zeichnen an. Ein Worker läuft weiter,
+  // damit OBS trotzdem Bewegungen bekommt.
+  const clock = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 33)"], { type: "text/javascript" })));
+  clock.onmessage = () => {
+    const now = performance.now();
+    if (state.running && now - lastFrame > 150) tick(now);
+  };
+  function tick(ts) {
+    if (ts <= lastTick) return;
+    lastTick = ts;
     state.fpsFrames++;
     if (ts - state.fpsTime >= 500) {
       state.fps = Math.round((state.fpsFrames * 1000) / (ts - state.fpsTime));
@@ -314,6 +336,10 @@ export function createTracker({ video, onUpdate }) {
     },
     get micDb() {
       return mic.db;
+    },
+    // Aktuelle Haltung zum Kalibrieren, nur mit Gesicht im Bild
+    get pose() {
+      return state.faceSeen ? raw.slice() : null;
     },
     start,
     setInput,

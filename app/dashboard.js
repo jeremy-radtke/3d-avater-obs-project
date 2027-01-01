@@ -1,5 +1,6 @@
-import { post, sendCommand, onCommand } from "./link.js";
+import { post, sendCommand, onCommand, sendMove } from "./link.js";
 import { createRig, parseSave } from "./rig2d.js";
+import { readVeado, isVeado } from "./veado.js";
 import { createMic } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -7,6 +8,7 @@ let models = [];
 let figures = [];
 let settings = null;
 let has3d = false;
+let mood = "neutral";
 let micLive = false;
 let testMic = null; // eigenes Mikrofon nur für den Test im Dashboard
 let testTimer = null;
@@ -51,7 +53,13 @@ function show(state) {
   if (changed) renderModels();
   if (figureChanged) renderFigures();
 
-  has3d = state.windows.some((w) => w.kind === "3d");
+  mood = state.mood;
+  showMood();
+  showKeys(state.hotkeys);
+  $("obsState").textContent = !state.obs
+    ? "OBS ist noch nicht verbunden."
+    : state.windows.some((w) => w.camera || w.mic) ? "OBS ist verbunden und bekommt deine Bewegungen." : "OBS ist verbunden. Jetzt noch das Avatar-Fenster öffnen und starten.";
+  has3d = state.obs > 0 || state.windows.some((w) => w.kind === "3d");
   const cam = state.windows.find((w) => w.camera || w.mic);
   micLive = state.windows.some((w) => w.mic);
   $("live").classList.toggle("on", !!cam);
@@ -86,7 +94,6 @@ async function change(changes) {
   busy++;
   try {
     const state = await post("/api/settings", changes);
-    sendCommand({ sync: true });
     say("message", "");
     if (busy === 1) show(state);
   } catch (err) {
@@ -174,6 +181,7 @@ function setLevel(db) {
 }
 
 onCommand((c) => {
+  if ("calibrated" in c) calibrated(c.calibrated);
   if (typeof c.level !== "number") return;
   if (!micLive && settings) {
     micLive = true;
@@ -273,7 +281,6 @@ async function useProfile(name) {
   busy++;
   try {
     const state = await post("/api/profiles/load", { name });
-    sendCommand({ sync: true });
     show(state);
     say("profileMessage", state.missing.length
       ? `„${name}“ ist geladen, aber ${state.missing.join(" und ")} fehlt auf diesem Rechner.`
@@ -334,14 +341,118 @@ $("profileFile").onchange = async (e) => {
   }
 };
 
+// ---------- Kalibrieren ----------
+
+let calibrateTimer = null;
+$("calibrate").onclick = async () => {
+  if (!$("live").classList.contains("on") || !settings.camera) return say("calibrateMessage", "Erst das Avatar-Fenster mit Kamera starten.", true);
+  $("calibrate").disabled = true;
+  for (const n of [3, 2, 1]) {
+    say("calibrateMessage", `Setz dich normal hin und schau auf deinen Bildschirm … ${n}`);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  $("calibrate").disabled = false;
+  act("calibrate");
+  calibrateTimer = setTimeout(() => calibrated(false), 2000);
+};
+function calibrated(ok) {
+  clearTimeout(calibrateTimer);
+  say("calibrateMessage", ok ? "Kalibriert. So sitzt du jetzt gerade." : "Dein Gesicht war nicht zu sehen, bitte nochmal.", !ok);
+}
+$("uncalibrate").onclick = () => {
+  change({ calibration: [0, 0, 0, 0, 0] });
+  say("calibrateMessage", "Zurückgesetzt.");
+};
+
+// ---------- Stimmungen und Tasten ----------
+
+const act = (action) => post("/api/command", { do: action }).then((r) => {
+  mood = r.mood;
+  showMood();
+}).catch((err) => say("message", err.message, true));
+
+const IS_MAC = /Mac/.test(navigator.userAgent);
+const KEYS = [...Array.from({ length: 12 }, (_, i) => "F" + (i + 1)), ..."1234567890"];
+const MOODS = [...document.querySelectorAll("[data-mood]")].map((b) => [b.dataset.mood, b.lastChild.textContent.trim()]);
+const ACTIONS = [
+  ...MOODS.map(([m, name]) => ["mood:" + m, name]),
+  ...[...document.querySelectorAll("[data-emote]")].map((b) => ["emote:" + b.dataset.emote, b.lastChild.textContent.trim()]),
+  ["center", "Zur Mitte"],
+  ["calibrate", "Kalibrieren"],
+];
+const DEFAULT_KEYS = Object.fromEntries([
+  ...MOODS.map(([m], i) => ["mood:" + m, "F" + (i + 1)]),
+  ...["wave", "cheer", "dance", "bow", "jump"].map((e, i) => ["emote:" + e, String(i + 1)]),
+  ["center", "0"],
+  ["calibrate", "9"],
+]);
+
+function showMood() {
+  for (const b of document.querySelectorAll("[data-mood]")) {
+    const on = b.dataset.mood === mood;
+    b.classList.toggle("primary", on);
+    b.setAttribute("aria-pressed", on);
+  }
+}
+document.querySelectorAll("[data-mood]").forEach((b) => (b.onclick = () => act("mood:" + b.dataset.mood)));
+
+for (const o of $("modifier").options) o.textContent = IS_MAC ? o.dataset.mac : o.dataset.win;
+$("fnNote").hidden = !IS_MAC;
+$("modifier").onchange = (e) => change({ modifier: e.target.value });
+$("global_keys").onchange = (e) => change({ global_keys: e.target.checked });
+$("keysReset").onclick = () => change({ keys: DEFAULT_KEYS });
+$("keys").replaceChildren(...ACTIONS.map(([action, name]) => {
+  const label = document.createElement("label");
+  const select = document.createElement("select");
+  select.dataset.action = action;
+  select.append(new Option("keine", ""), ...KEYS.map((k) => new Option(k, k)));
+  select.onchange = () => {
+    const keys = { ...settings.keys };
+    // Ist die Taste schon vergeben, tauschen die beiden
+    const other = Object.keys(keys).find((a) => select.value && keys[a] === select.value);
+    if (other) keys[other] = keys[action];
+    keys[action] = select.value || null;
+    change({ keys });
+  };
+  label.append(name, select);
+  return label;
+}));
+$("links").replaceChildren(...["mood:happy", "emote:wave", "calibrate"].map((a) => {
+  const li = document.createElement("li");
+  const code = document.createElement("code");
+  code.textContent = `${location.origin}/do/${a.replace(":", "/")}`;
+  li.append(code);
+  return li;
+}), Object.assign(document.createElement("li"), {
+  textContent: "Weitere Namen: " + ACTIONS.map(([a]) => a.replace(":", "/")).join(", "),
+}));
+
+function showKeys(hotkeys) {
+  for (const k of document.querySelectorAll("[data-key]")) {
+    const key = settings.keys[k.dataset.key];
+    k.hidden = !key;
+    k.textContent = key || "";
+  }
+  for (const s of document.querySelectorAll("[data-action]")) if (document.activeElement !== s) s.value = settings.keys[s.dataset.action] || "";
+  $("global_keys").checked = settings.global_keys;
+  $("globalBox").hidden = !settings.global_keys;
+  $("modifier").value = settings.modifier;
+  const combo = $("modifier").selectedOptions[0].textContent;
+  const example = settings.keys["mood:happy"] || Object.values(settings.keys).find(Boolean) || "F2";
+  if (hotkeys.error) say("hotkeyNote", hotkeys.error, true);
+  else if (!hotkeys.ready) say("hotkeyNote", "Wird eingerichtet …");
+  else if (hotkeys.failed.length) say("hotkeyNote", `Diese Tasten belegt schon ein anderes Programm: ${hotkeys.failed.join(", ")}. Nimm eine andere Zusatztaste oder ändere sie unten.`, true);
+  else say("hotkeyNote", `Aktiv. Im Spiel zum Beispiel ${combo} + ${example}. Im Avatar-Fenster reicht ${example}.`);
+}
+
 // ---------- Laufen und Emotes ----------
 
 function ready() {
   say("moveMessage", has3d ? "" : "Erst oben den 3D-Avatar öffnen.", !has3d);
   return has3d;
 }
-document.querySelectorAll("[data-emote]").forEach((b) => (b.onclick = () => ready() && sendCommand({ emote: b.dataset.emote })));
-$("center").onclick = () => ready() && sendCommand({ center: true });
+document.querySelectorAll("[data-emote]").forEach((b) => (b.onclick = () => ready() && act("emote:" + b.dataset.emote)));
+$("center").onclick = () => ready() && act("center");
 document.querySelectorAll("[data-move]").forEach((b) => {
   const [x, z] = b.dataset.move.split(",").map(Number);
   let down = false;
@@ -349,10 +460,10 @@ document.querySelectorAll("[data-move]").forEach((b) => {
     if (down || !ready()) return;
     down = true;
     if (settings.view !== "full") change({ view: "full" });
-    sendCommand({ move: [x, z] });
+    sendMove(x, z, false);
   };
   const stop = () => {
-    if (down) sendCommand({ move: [0, 0] });
+    if (down) sendMove(0, 0, false);
     down = false;
   };
   b.onpointerdown = (e) => {
@@ -524,11 +635,16 @@ function renderFigures() {
     q("img").hidden = false;
     q(".can").remove();
     q(".license").remove();
-    const n = Object.keys(f.images).filter((k) => k !== "rig").length;
+    const n = Object.keys(f.images).filter((k) => k !== "rig" && !k.startsWith("mood_")).length;
+    const moods = MOODS.filter(([m]) => f.images["mood_" + m]).length;
     q(".meta").textContent = f.builtin
       ? "Folgt Mund, Augen, Brauen und Kopf genau."
       : f.images.rig ? "Bewegte Ebenen aus PNGTuber Plus."
       : n === 1 ? "1 Bild, bewegt sich nur als Ganzes." : n + " Bilder, wechselt bei Mund und Augen.";
+    if (moods) q(".meta").textContent += moods === 1 ? " Dazu 1 Stimmung." : ` Dazu ${moods} Stimmungen.`;
+    q(".moods").hidden = !!(f.builtin || f.images.rig);
+    q(".moods").setAttribute("aria-label", `Bilder für Stimmungen von ${f.title}`);
+    q(".moods").onclick = () => openMoods(f.id);
     q(".use").textContent = on ? "Ausgewählt" : "Verwenden";
     q(".use").disabled = on;
     q(".use").setAttribute("aria-label", `${f.title} ${on ? "ist ausgewählt" : "verwenden"}`);
@@ -548,6 +664,59 @@ async function loadFigures() {
     say("figureMessage", "2D-Figuren lassen sich nicht laden: " + err.message, true);
   }
 }
+
+// Bilder für Stimmungen: jedes wird beim Auswählen sofort gespeichert
+let moodTarget = null;
+function openMoods(id) {
+  const f = figures.find((x) => x.id === id);
+  if (!f) return;
+  const row = ([m, name]) => {
+    const li = document.createElement("li");
+    const b = document.createElement("b");
+    b.textContent = name;
+    li.append(b, ...[["mood_" + m, "Mund zu"], [`mood_${m}_mouth`, "Mund offen"]].map(([slot, label]) => {
+      const cell = document.createElement("div");
+      const url = f.images[slot];
+      const pick = button(url ? "" : "+", `${name}, ${label}: Bild wählen`, () => {
+        moodTarget = { id, slot };
+        $("moodFile").click();
+      });
+      pick.classList.add("pic");
+      if (url) pick.append(Object.assign(new Image(), { src: url, alt: "" }));
+      const small = document.createElement("small");
+      small.textContent = label;
+      cell.append(pick, small);
+      if (url) cell.append(button("Entfernen", `${name}, ${label} entfernen`, () => moodRequest({ id, slot }, { method: "DELETE" }), true));
+      return cell;
+    }));
+    return li;
+  };
+  $("moodTitle").textContent = `Stimmungen für „${f.title}“`;
+  $("moodList").replaceChildren(...MOODS.slice(1).map(row));
+  if (!$("moodDialog").open) {
+    say("moodError", "", true);
+    $("moodDialog").showModal();
+  }
+}
+async function moodRequest(target, options) {
+  try {
+    await request("/api/figures?" + new URLSearchParams(target), { ...options, headers: { "X-Avatar": "1" } });
+    say("moodError", "", true);
+    await loadFigures();
+    openMoods(target.id);
+  } catch (err) {
+    say("moodError", "Hat nicht geklappt: " + err.message, true);
+  }
+}
+$("moodFile").onchange = (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (!/^image\/(png|webp)$/.test(file.type)) return say("moodError", `„${file.name}“ ist kein PNG oder WebP.`, true);
+  if (file.size > 20 * 1024 * 1024) return say("moodError", `„${file.name}“ ist größer als 20 MB.`, true);
+  moodRequest(moodTarget, { method: "POST", body: file });
+};
+$("moodClose").onclick = () => $("moodDialog").close();
 
 async function removeFigure(f) {
   if (!confirm(`„${f.title}“ von diesem Rechner löschen?`)) return;
@@ -570,7 +739,7 @@ async function importFigure(file) {
   say("figureMessage", `„${file.name}“ wird importiert …`);
   let id = null;
   try {
-    let count = 1;
+    let states = {};
     if (/\.save$/i.test(file.name)) {
       const data = parseSave(await file.text());
       const rig = await createRig(data);
@@ -579,11 +748,14 @@ async function importFigure(file) {
       ({ id } = await request("/api/figures?" + new URLSearchParams({ name }), { method: "POST", headers, body: still }));
       await request("/api/figures?" + new URLSearchParams({ id, slot: "rig" }), { method: "POST", headers, body: JSON.stringify(data) });
     } else {
-      ({ id, count } = await request("/api/figures/import?" + new URLSearchParams({ name }), { method: "POST", headers, body: file }));
+      const body = (await isVeado(file)) ? JSON.stringify({ states: await readVeado(await file.arrayBuffer()) }) : file;
+      ({ id, moods: states } = await request("/api/figures/import?" + new URLSearchParams({ name }), { method: "POST", headers, body }));
     }
     await loadFigures();
     await change({ figure: id });
-    say("figureMessage", (count > 1 ? `${count} Zustände aus „${file.name}“ importiert.` : `„${name}“ ist da und ausgewählt.`) + " Jetzt oben „2D-Avatar öffnen“.");
+    // Zeigen, welcher Zustand auf welcher Stimmung gelandet ist
+    const extra = MOODS.slice(1).filter(([m]) => m in states).map(([m, label]) => `„${states[m]}“ ist ${label}${settings.keys["mood:" + m] ? ` (${settings.keys["mood:" + m]})` : ""}`);
+    say("figureMessage", `„${name}“ ist da und ausgewählt.` + (extra.length ? ` Zustände: ${extra.join(", ")}.` : "") + " Jetzt oben „2D-Avatar öffnen“.");
   } catch (err) {
     if (id) await request("/api/figures?id=" + encodeURIComponent(id), { method: "DELETE", headers }).catch(() => {});
     say("figureMessage", "Import hat nicht geklappt: " + err.message, true);
@@ -686,6 +858,22 @@ $("updateApply").onclick = async () => {
 };
 
 // ---------- OBS-Anleitung ----------
+
+const obsUrl = (page) => `${location.origin.replace("localhost", "127.0.0.1")}/${page}?obs=1`;
+$("obsUrl").textContent = obsUrl("3d.html");
+document.querySelectorAll("[data-copy]").forEach((b) => {
+  const text = b.textContent;
+  b.onclick = async () => {
+    $("obsUrl").textContent = obsUrl(b.dataset.copy);
+    try {
+      await navigator.clipboard.writeText(obsUrl(b.dataset.copy));
+      b.textContent = "Kopiert";
+      setTimeout(() => (b.textContent = text), 1500);
+    } catch {
+      getSelection().selectAllChildren($("obsUrl")); // dann von Hand kopieren
+    }
+  };
+});
 
 const showOs = (os) => (document.body.dataset.os = os);
 document.querySelectorAll("[name=os]").forEach((r) => (r.onchange = () => showOs(r.value)));

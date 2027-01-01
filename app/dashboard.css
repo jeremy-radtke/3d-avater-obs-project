@@ -199,3 +199,21 @@ body[data-os="mac"] [data-os="win"], body[data-os="win"] [data-os="mac"] { displ
   html { scroll-behavior: auto; }
   * { transition: none !important; }
 }
+
+.group { display: grid; gap: 10px; }
+select { min-height: 38px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
+.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-weight: 600; }
+.keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px 28px; margin: 14px 0; }
+.keys label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+button.primary kbd { background: none; border-color: currentColor; }
+.steps .row { margin: 8px 0; }
+#obsUrl { overflow-wrap: anywhere; }
+details .segments { margin-top: 14px; }
+#moodDialog { width: min(560px, calc(100vw - 32px)); }
+#moodDialog[open] { display: grid; gap: 16px; }
+.mood-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.mood-list li { display: grid; grid-template-columns: 1fr 110px 110px; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.mood-list div { display: grid; justify-items: center; gap: 2px; }
+.mood-list .quiet { min-height: 30px; padding: 2px 8px; font-size: 0.9rem; }
+.pic { width: 64px; height: 64px; padding: 4px; font-size: 1.3rem; }
+.pic img { display: block; width: 100%; height: 100%; object-fit: contain; }

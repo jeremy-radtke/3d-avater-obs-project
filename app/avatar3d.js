@@ -1,10 +1,12 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
-import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold } from "./tracking.js";
+import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold, faceValues } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArmRig } from "./arms3d.js";
-import { connect, applyBackground, onCommand } from "./link.js";
+import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, OBS } from "./link.js";
+import { createRemote, share } from "./remote.js";
+import { createMood } from "./mood.js";
 import { createMotion } from "./motion.js";
 
 const handTracker = createHandTracker();
@@ -17,6 +19,8 @@ let fullView = 0; // 0 = Porträt, 1 = ganzer Körper
 let fit = 1; // Abstand passend zur Kopfhöhe des Modells
 let flip = 1; // VRM 0.x schaut in die andere Richtung, Nicken und Neigen sind dort umgekehrt
 let handZoom = 0;
+let obsOpen = false;
+const mood = createMood();
 let settings = { background: "dark", hands: false, zoom: 1, view: "portrait" };
 
 const $ = (id) => document.getElementById(id);
@@ -153,9 +157,14 @@ async function showModel(id, url) {
 // Ausdruck setzen, fehlende Ausdrücke im Modell werden übersprungen
 function setExpr(name, value) {
   if (!vrm || !vrm.expressionManager) return;
-  if (!vrm.expressionManager.getExpression(name)) return;
-  vrm.expressionManager.setValue(name, value);
+  vrm.expressionManager.setValue(exprName(name), value);
 }
+// Manche VRM-0-Modelle schreiben eigene Ausdrücke groß, zum Beispiel „Surprised“
+function exprName(name) {
+  const big = name[0].toUpperCase() + name.slice(1);
+  return !vrm.expressionManager.getExpression(name) && vrm.expressionManager.getExpression(big) ? big : name;
+}
+const canExpr = (name) => !!vrm?.expressionManager?.getExpression(exprName(name));
 
 // Gelegentliches Blinzeln in der Ruhepose (ohne erkanntes Gesicht)
 let idleBlink = 0;
@@ -180,11 +189,11 @@ function updateIdleBlink(now) {
   }
 }
 
-function applyTracking() {
+function applyTracking(m) {
   const v = tracker.values;
   const yaw = v.yaw.v;
-  const pitch = v.pitch.v;
-  const roll = v.roll.v;
+  const pitch = v.pitch.v + m.pitch;
+  const roll = v.roll.v + m.roll;
 
   // Kopf/Neck: 70 % head, 30 % neck
   if (headBone) {
@@ -199,8 +208,8 @@ function applyTracking() {
   }
 
   // Blinzeln gespiegelt: blinkL steuert blinkRight, blinkR steuert blinkLeft
-  const bL = tracker.faceSeen ? blinkScale(v.blinkL.v) : idleBlink;
-  const bR = tracker.faceSeen ? blinkScale(v.blinkR.v) : idleBlink;
+  const bL = Math.max(tracker.faceSeen ? blinkScale(v.blinkL.v) : idleBlink, m.lidL);
+  const bR = Math.max(tracker.faceSeen ? blinkScale(v.blinkR.v) : idleBlink, m.lidR);
   if (vrm?.expressionManager?.getExpression("blinkLeft")) {
     setExpr("blinkRight", bL);
     setExpr("blinkLeft", bR);
@@ -215,7 +224,7 @@ function applyTracking() {
   }
 
   // Mund: Summe der Mundformen höchstens 1
-  let aa = v.jaw.v;
+  let aa = Math.max(v.jaw.v, canExpr("surprised") ? 0 : m.jaw);
   let ou = v.mouthPucker.v;
   let oh = v.mouthFunnel.v;
   const sum = aa + ou + oh;
@@ -230,10 +239,14 @@ function applyTracking() {
   setExpr("oh", oh);
 
   // Lächeln begrenzt, sonst kneift das Modell die Augen zu
-  setExpr("happy", Math.min(v.smile.v, 0.4));
+  // Stimmungen etwas abschwächen, solange geredet wird, sonst verzieht sich der Mund
+  const room = 1 - 0.4 * Math.min(aa * 1.5, 1);
+  const free = 1 - m.on;
+  setExpr("happy", Math.max(Math.min(v.smile.v, 0.4) * free, m.expr.happy * room));
 
   // Brauen schwach auf angry (surprised nicht steuern, öffnet beim Testmodell den Mund)
-  setExpr("angry", Math.min((v.browDownL.v + v.browDownR.v) / 2, 0.3));
+  setExpr("angry", Math.max(Math.min((v.browDownL.v + v.browDownR.v) / 2, 0.3) * free, m.expr.angry * room));
+  for (const e of ["sad", "relaxed", "surprised"]) setExpr(e, m.expr[e] * room);
 }
 
 let lastDebugDraw = 0;
@@ -261,13 +274,15 @@ function walkLimits(z) {
 }
 
 let lastTs = 0;
-const tracker = createTracker({
+const tracker = (OBS ? createRemote : createTracker)({
   video,
+  values: faceValues(),
+  hands: handTracker.hands,
   onUpdate: (ts) => {
     const dt = Math.min((ts - lastTs) / 1000 || 0, 0.1);
     lastTs = ts;
     updateIdleBlink(ts);
-    applyTracking();
+    applyTracking(mood.update(dt));
     const full = settings.view === "full";
     fullView += ((full ? 1 : 0) - fullView) * (1 - Math.exp(-dt * 5));
     const armPose = motion?.update(dt, full, walkLimits);
@@ -280,7 +295,8 @@ const tracker = createTracker({
     camera.position.set(0, lookY, THREE.MathUtils.lerp(near, fullDistance(), fullView));
     camera.lookAt(0, lookY, 0);
     if (vrm) vrm.update(dt);
-    renderer.render(scene, camera);
+    if (!document.hidden) renderer.render(scene, camera);
+    if (obsOpen) share(tracker, handTracker.hands, ts);
     maybeDrawDebug(ts);
   },
 });
@@ -294,11 +310,14 @@ const change = connect("3d", tracker, (state) => {
   settings = state.settings;
   if (!resumed) {
     resumed = true;
-    resumeCamera(startBtn); // erst jetzt ist klar, ob Kamera oder Mikrofon gefragt sind
+    if (!OBS) resumeCamera(startBtn); // erst jetzt ist klar, ob Kamera oder Mikrofon gefragt sind
   }
+  obsOpen = !OBS && state.obs > 0;
+  mood.set(state.mood);
   applyBackground(settings.background, tracker.running);
   showModel(settings.model, state.modelUrl);
-  if (settings.hands !== handTracker.enabled) {
+  if (OBS) handTracker.enabled = settings.hands;
+  else if (settings.hands !== handTracker.enabled) {
     handTracker.toggle().catch(() => {
       setStatus("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten.");
       save({ hands: false });
@@ -310,15 +329,16 @@ const save = (changes) => change(changes).catch((err) => setStatus("Nicht gespei
 // Gehen mit gehaltenen Pfeiltasten, Shift zum Rennen
 const held = new Set();
 const ARROWS = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
-const EMOTE_KEYS = { 1: "wave", 2: "cheer", 3: "dance", 4: "bow", 5: "jump", " ": "jump" };
-function walk(run) {
+let goal = "";
+function walk(fast) {
   let x = 0;
   let z = 0;
   for (const k of held) {
     x += ARROWS[k][0];
     z += ARROWS[k][1];
   }
-  motion?.move(x, z, run);
+  if (goal === (goal = [x, z, fast && !!held.size].join())) return;
+  sendMove(x, z, fast);
 }
 
 window.addEventListener("keydown", (e) => {
@@ -331,14 +351,14 @@ window.addEventListener("keydown", (e) => {
   }
   if (!shouldHandleKey(e)) return;
   if (k === " " && e.target === startBtn && !tracker.running) return; // Leertaste drückt dort den Knopf
-  if (k in EMOTE_KEYS) {
+  const action = k === " " ? "emote:jump" : actionFor(e, settings.keys);
+  if (action) {
     e.preventDefault();
-    motion?.play(EMOTE_KEYS[k]);
+    run(action);
   } else if (k === "v") video.classList.toggle("show");
   else if (k === "d") debugEl.classList.toggle("hidden");
   else if (k === "g") save({ background: settings.background === "dark" ? "green" : "dark" });
   else if (k === "h") save({ hands: !settings.hands });
-  else if (k === "0") motion?.reset();
   else if (k === "f") save({ view: settings.view === "full" ? "portrait" : "full" });
 });
 window.addEventListener("keyup", (e) => {
@@ -350,9 +370,17 @@ window.addEventListener("blur", () => {
   walk(false);
 });
 
-// Steuerkreuz und Emote-Knöpfe im Dashboard
+// Aus Dashboard, Tasten, Stream Deck und diesem Fenster
 onCommand((c) => {
+  if (c.mood) mood.set(c.mood);
+  if (c.calibrate && !OBS) calibrate();
   if (c.emote) motion?.play(c.emote);
   if (c.center) motion?.reset();
-  if (c.move) motion?.move(c.move[0], c.move[1], !!c.run);
+  if (c.move && freshMove(c)) motion?.move(c.move[0], c.move[1], c.run);
 });
+
+function calibrate() {
+  const pose = tracker.pose;
+  if (pose) save({ calibration: pose });
+  sendCommand({ calibrated: !!pose });
+}

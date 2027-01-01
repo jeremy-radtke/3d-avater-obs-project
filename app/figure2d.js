@@ -1,4 +1,4 @@
-// Eigene 2D-Figur aus bis zu vier Bildern (normal, Mund offen, Augen zu, beides) oder aus PNGTuber Plus.
+// Eigene 2D-Figur aus bis zu vier Bildern (normal, Mund offen, Augen zu, beides), Bildern für Stimmungen oder aus PNGTuber Plus.
 import { blinkScale } from "./tracking.js";
 import { createRig } from "./rig2d.js";
 
@@ -49,7 +49,8 @@ export function createFigure(box, svg) {
     },
 
     // m: Regler aus dem Dashboard, jeweils 0 (aus) bis 2 (stark)
-    update(v, ts, m) {
+    // mood: Stimmung, mit eigenem Bild oder wenigstens mit passender Kopfhaltung
+    update(v, ts, m, mood) {
       const dt = Math.min((ts - last) / 1000 || 0, 0.1);
       last = ts;
       if (!api.active) return;
@@ -57,7 +58,9 @@ export function createFigure(box, svg) {
       talking = v.jaw.v > (talking ? 0.06 : 0.12);
       const blink = (blinkScale(v.blinkL.v) + blinkScale(v.blinkR.v)) / 2;
       closed = blink > (closed ? 0.4 : 0.65);
-      const slot = (talking && closed && imgs.both && "both") || (talking && imgs.mouth && "mouth") || (closed && imgs.blink && "blink") || "normal";
+      const own = imgs["mood_" + mood.name] && "mood_" + mood.name;
+      const has = (end) => (own ? imgs[`${own}_${end}`] && `${own}_${end}` : imgs[end] && end);
+      const slot = (talking && closed && has("both")) || (talking && has("mouth")) || (closed && has("blink")) || own || "normal";
       if (rig) rig.draw(ts, talking, closed, m.bounce);
       for (const [k, img] of Object.entries(imgs)) img.classList.toggle("on", k === slot);
 
@@ -71,8 +74,9 @@ export function createFigure(box, svg) {
       // Kopf folgen, auf Wunsch nur beim Reden
       const gate = m.talk_only ? energy : 1;
       const x = v.yaw.v * 14 * m.follow_x * gate + swing * 1.2;
-      const y = v.pitch.v * 12 * m.follow_y * gate - hop * 4;
-      const turn = v.roll.v * 30 * m.tilt * gate + swing * 3.5;
+      const pose = own ? 0 : 1;
+      const y = v.pitch.v * 12 * m.follow_y * gate - hop * 4 + mood.pitch * 25 * pose;
+      const turn = v.roll.v * 30 * m.tilt * gate + swing * 3.5 + mood.roll * 50 * pose;
       const squash = (1 - hop) * energy * m.bounce * (rig ? 0 : 0.025);
       box.style.transformOrigin = "50% 95%";
       box.style.transform = `translate(${x}%, ${y}%) rotate(${turn}deg) scale(${1 + squash}, ${1 - squash})`;

@@ -3,6 +3,7 @@
 
 Nur Python-Standardbibliothek, ab Python 3.9. Läuft ausschließlich auf 127.0.0.1.
 """
+import base64
 import io
 import json
 import os
@@ -28,7 +29,18 @@ APP = ROOT / "app"
 DATA = ROOT / "data"  # eigene Modelle und Einstellungen, bleibt bei Updates erhalten
 USER_MODELS = DATA / "models"
 FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
-SLOTS = ("normal", "mouth", "blink", "both", "rig")  # rig: bewegte Ebenen aus PNGTuber Plus
+MOODS = ("neutral", "happy", "angry", "sad", "relaxed", "surprised", "tired", "wink", "skeptical", "shocked")
+EMOTES = ("wave", "cheer", "dance", "bow", "jump")
+ACTIONS = [f"mood:{m}" for m in MOODS] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate"]
+# Ohne weitere Tasten, damit es nichts mit Buchstaben und Textfeldern zu tun bekommt
+KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
+DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
+                **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9"}
+# Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
+OWN = ("keys", "global_keys", "modifier", "calibration")
+MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
+SLOTS = ("normal", "mouth", "blink", "both", "rig",  # rig: bewegte Ebenen aus PNGTuber Plus
+         *(f"mood_{m}{end}" for m in MOODS[1:] for end in ("", "_mouth", "_blink", "_both")))
 SETTINGS = DATA / "settings.json"
 PROFILES = DATA / "profile.json"
 
@@ -49,7 +61,11 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             # Mund und Eingabe
             "camera": True, "mouth": "camera", "mic": 0.5,
             # Bewegung der 2D-Figuren, 0 ist aus, 1 normal, 2 stark
-            "follow_x": 0.0, "follow_y": 0.0, "tilt": 0.0, "bounce": 1.0, "sway": 0.5, "talk_only": False}
+            "follow_x": 0.0, "follow_y": 0.0, "tilt": 0.0, "bounce": 1.0, "sway": 0.5, "talk_only": False,
+            # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
+            "calibration": [0.0, 0.0, 0.0, 0.0, 0.0],
+            # Tasten, global gelten sie mit Zusatztaste auch in anderen Programmen
+            "keys": DEFAULT_KEYS, "global_keys": False, "modifier": "ctrl+shift"}
 RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2)}
 
 lock = threading.RLock()
@@ -63,6 +79,9 @@ started = time.time()
 exit_code = 0
 httpd = None
 update_info = {"latest": None, "error": None}
+listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
+mood = "neutral"
+hotkeys = {"run": 0, "failed": [], "error": None, "ready": False}
 
 
 class UserError(Exception):
@@ -91,7 +110,7 @@ def read_settings():
 
 
 def clean_settings(s):
-    out = dict(DEFAULTS)
+    out = {**DEFAULTS, "keys": dict(DEFAULT_KEYS)}
     if isinstance(s.get("model"), str) and model_path(s["model"]):
         out["model"] = s["model"]
     if isinstance(s.get("figure"), str) and figure_dir(s["figure"]):
@@ -102,7 +121,18 @@ def clean_settings(s):
         out["view"] = s["view"]
     if s.get("mouth") in ("camera", "mic", "both"):
         out["mouth"] = s["mouth"]
-    for key in ("hands", "camera", "talk_only"):
+    if s.get("modifier") in MODIFIERS:
+        out["modifier"] = s["modifier"]
+    cal = s.get("calibration")
+    if isinstance(cal, list) and len(cal) == 5 and all(isinstance(x, (int, float)) and abs(x) <= 1.5 for x in cal):
+        out["calibration"] = [round(float(x), 4) for x in cal]
+    if isinstance(s.get("keys"), dict):
+        out["keys"], used = {}, set()
+        for action in ACTIONS:
+            key = s["keys"].get(action)
+            out["keys"][action] = key if key in KEYS and key not in used else None
+            used.add(out["keys"][action])
+    for key in ("hands", "camera", "talk_only", "global_keys"):
         if isinstance(s.get(key), bool):
             out[key] = s[key]
     for key, (low, high) in RANGES.items():
@@ -137,6 +167,192 @@ def read_profiles():
     except (OSError, ValueError):
         saved = {}
     return {str(k): v for k, v in saved.items() if isinstance(v, dict)} if isinstance(saved, dict) else {}
+
+
+# ---------- Befehle und Live-Verbindung ----------
+
+class Listener:
+    def __init__(self, obs):
+        self.obs = obs
+        self.ready = threading.Condition()
+        self.commands = deque(maxlen=200)
+        self.track = None  # nur der neueste Stand zählt
+
+    def put(self, data, track=False):
+        with self.ready:
+            if track:
+                self.track = data
+            else:
+                self.commands.append(data)
+            self.ready.notify()
+
+    def take(self, timeout):
+        with self.ready:
+            if not self.commands and self.track is None:
+                self.ready.wait(timeout)
+            out = list(self.commands) + ([self.track] if self.track is not None else [])
+            self.commands.clear()
+            self.track = None
+            return out
+
+
+def broadcast(data, track=False):
+    body = data if track else json.dumps(data).encode()
+    for listener in list(listeners):
+        if not track or listener.obs:
+            listener.put(body, track)
+
+
+def run_action(action):
+    global mood
+    if action not in ACTIONS:
+        raise UserError("Diesen Befehl gibt es nicht.")
+    kind, _, name = action.partition(":")
+    if kind == "mood":
+        # Dieselbe Stimmung nochmal schaltet zurück auf neutral
+        mood = "neutral" if mood == name else name
+        broadcast({"mood": mood})
+    elif kind == "emote":
+        broadcast({"emote": name})
+    else:
+        broadcast({kind: True})
+
+
+# ---------- Tasten in anderen Programmen ----------
+
+MAC_CODES = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "0": 29, "F1": 122,
+             "F2": 120, "F3": 99, "F4": 118, "F5": 96, "F6": 97, "F7": 98, "F8": 100, "F9": 101, "F10": 109, "F11": 103, "F12": 111}
+
+
+def start_hotkeys():
+    """Eigener Prozess nur für die Tasten. Er beendet sich, sobald der nächste startet oder der Server endet."""
+    with lock:
+        hotkeys.update(run=hotkeys["run"] + 1, failed=[], error=None, ready=False)
+        run = hotkeys["run"]
+    broadcast({"hotkeys": run})
+    if not settings["global_keys"]:
+        return
+    job = {"run": run, "port": httpd.server_port, "modifier": settings["modifier"],
+           "keys": {k: a for a, k in settings["keys"].items() if k}}
+    # „--serve“ nur, damit auch der Starter älterer Apps den Aufruf durchreicht
+    subprocess.Popen([sys.executable, str(ROOT / "server.py"), "--serve", "--hotkeys"],
+                     env={**os.environ, "AVATAR_HOTKEYS": json.dumps(job)}, stdin=subprocess.DEVNULL)
+
+
+def hotkey_process():
+    import urllib.request
+    job = json.loads(os.environ["AVATAR_HOTKEYS"])
+    base = f"http://127.0.0.1:{job['port']}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def send(path, data):
+        req = urllib.request.Request(base + path, json.dumps(data).encode(), {"Origin": base, "X-Avatar": "1"})
+        try:
+            opener.open(req, timeout=3).close()
+        except OSError:
+            pass
+
+    def watch():
+        try:
+            with opener.open(base + "/api/events?keys=1", timeout=40) as stream:
+                for line in stream:
+                    if line.startswith(b"data:") and json.loads(line[5:]).get("hotkeys", job["run"]) != job["run"]:
+                        break
+        except (OSError, ValueError):
+            pass
+        os._exit(0)
+
+    def report(failed=(), error=None):
+        send("/api/hotkeys", {"run": job["run"], "failed": list(failed), "error": error})
+
+    threading.Thread(target=watch, daemon=True).start()
+    # Nacheinander senden, damit die Tastenschleife nie wartet
+    pressed, wake = deque(), threading.Semaphore(0)
+
+    def sender():
+        while True:
+            wake.acquire()
+            send("/api/command", {"do": pressed.popleft()})
+
+    threading.Thread(target=sender, daemon=True).start()
+
+    def press(action):
+        pressed.append(action)
+        wake.release()
+
+    try:
+        import ctypes
+    except ImportError:
+        return report(error="Dafür brauchst du einmal die neue App-Version: herunterladen und die alte ersetzen.")
+    actions = list(job["keys"].items())
+    parts = job["modifier"].split("+")
+    if sys.platform == "darwin":
+        mac_hotkeys(ctypes, actions, parts, press, report)
+    elif os.name == "nt":
+        windows_hotkeys(ctypes, actions, parts, press, report)
+    else:
+        report(error="Globale Tasten gibt es nur auf Mac und Windows.")
+
+
+def mac_hotkeys(c, actions, parts, press, report):
+    """Carbon-Hotkeys: brauchen keine Bedienungshilfen-Rechte und lesen keine anderen Tasten mit."""
+    carbon = c.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+
+    class Psn(c.Structure):
+        _fields_ = [("high", c.c_uint32), ("low", c.c_uint32)]
+
+    class Spec(c.Structure):
+        _fields_ = [("kind", c.c_uint32), ("event", c.c_uint32)]
+
+    class KeyId(c.Structure):
+        _fields_ = [("sign", c.c_uint32), ("id", c.c_uint32)]
+
+    carbon.TransformProcessType(c.byref(Psn(0, 2)), 4)  # kein Symbol im Dock
+    carbon.GetApplicationEventTarget.restype = c.c_void_p
+    target = c.c_void_p(carbon.GetApplicationEventTarget())
+    handler_type = c.CFUNCTYPE(c.c_int32, c.c_void_p, c.c_void_p, c.c_void_p)
+    carbon.GetEventParameter.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_void_p, c.c_ulong, c.c_void_p, c.c_void_p]
+
+    def code(text):
+        return int.from_bytes(text.encode(), "big")
+
+    def handle(_call, event, _data):
+        key = KeyId()
+        if carbon.GetEventParameter(event, code("----"), code("hkid"), None, c.sizeof(key), None, c.byref(key)) == 0 and key.id < len(actions):
+            press(actions[key.id][1])
+        return 0
+
+    callback = handler_type(handle)
+    carbon.InstallEventHandler.argtypes = [c.c_void_p, handler_type, c.c_ulong, c.c_void_p, c.c_void_p, c.c_void_p]
+    carbon.RegisterEventHotKey.argtypes = [c.c_uint32, c.c_uint32, KeyId, c.c_void_p, c.c_uint32, c.c_void_p]
+    spec = Spec(code("keyb"), 5)
+    if carbon.InstallEventHandler(target, callback, 1, c.byref(spec), None, None):
+        return report(error="macOS lässt globale Tasten gerade nicht zu.")
+    mods = sum({"shift": 0x200, "alt": 0x800, "ctrl": 0x1000}[p] for p in parts)
+    refs, failed = [], []
+    for n, (key, _action) in enumerate(actions):
+        ref = c.c_void_p()
+        if carbon.RegisterEventHotKey(MAC_CODES[key], mods, KeyId(code("avtr"), n), target, 0, c.byref(ref)):
+            failed.append(key)
+        refs.append(ref)
+    report(failed)
+    carbon.RunApplicationEventLoop()
+
+
+def windows_hotkeys(c, actions, parts, press, report):
+    from ctypes import wintypes
+    user32 = c.WinDLL("user32", use_last_error=True)
+    mods = sum({"alt": 1, "ctrl": 2, "shift": 4}[p] for p in parts) | 0x4000  # nicht wiederholen beim Halten
+    failed = []
+    for n, (key, _action) in enumerate(actions):
+        vk = 0x6F + int(key[1:]) if key[0] == "F" else ord(key)
+        if not user32.RegisterHotKey(None, n + 1, mods, vk):
+            failed.append(key)
+    report(failed)
+    msg = wintypes.MSG()
+    while user32.GetMessageW(c.byref(msg), None, 0, 0) > 0:
+        if msg.message == 0x0312 and 0 < msg.wParam <= len(actions):
+            press(actions[msg.wParam - 1][1])
 
 
 # ---------- Modelle ----------
@@ -280,10 +496,40 @@ def image_type(head):
     return None
 
 
+MOOD_WORDS = {
+    "neutral": "neutral normal idle default base", "happy": "happy grin smile joy laugh excited fröhlich glücklich",
+    "angry": "angry grumpy mad rage annoyed wütend sauer", "sad": "sad worried cry upset traurig",
+    "relaxed": "relaxed chill calm love entspannt", "surprised": "surprised surprise wow überrascht",
+    "tired": "tired sleepy sleep asleep müde", "wink": "wink flirt zwinkern", "skeptical": "skeptical sceptical confused think thinking suspicious skeptisch",
+    "shocked": "shocked shock scared fear panic geschockt",
+}
+
+
+def states_to_moods(states):
+    """Zustände auf Stimmungen verteilen: erst nach Namen, der Rest auf freie Plätze. Einer wird neutral."""
+    out, rest = {}, []
+    for s in states:
+        words = re.findall(r"[^\W\d_]+", s[0].lower())
+        mood_name = next((m for m, known in MOOD_WORDS.items() if m not in out and set(words) & set(known.split())), None)
+        if mood_name:
+            out[mood_name] = s
+        else:
+            rest.append(s)
+    if "neutral" not in out:
+        # Der erste Zustand ist in veadotube der Startzustand
+        first = states[0]
+        out = {"neutral": first, **{m: s for m, s in out.items() if s is not first}}
+        rest = [s for s in rest if s is not first]
+    for m in MOODS:
+        if rest and m not in out:
+            out[m] = rest.pop(0)
+    return out
+
+
 def read_veadomini(data):
     """Bilder aus veadotube mini 1.4, das ist ein ZIP mit einem Ordner pro Zustand."""
     if not data.startswith(b"PK"):
-        raise UserError("Dieses veadotube-Format lässt sich nicht direkt lesen. In veadotube mini „export image“ nutzen und die PNGs über „Aus PNGs bauen“ laden.")
+        raise UserError("Diese alte veadotube-Datei lässt sich nicht lesen. In veadotube mini öffnen, neu speichern und nochmal importieren.")
     found = {}
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -301,7 +547,7 @@ def read_veadomini(data):
                     found[folder][slot] = body
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error):
         raise UserError("Die Datei ist beschädigt.")
-    states = [s for s in found.values() if "normal" in s][:10]
+    states = [(folder.rpartition("/")[2], s) for folder, s in found.items() if "normal" in s][:10]
     if not states:
         raise UserError("In der Datei sind keine passenden PNG-Bilder.")
     return states
@@ -427,6 +673,7 @@ def apply_update():
 
 class Handler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True  # sonst wartet jede Antwort bis zu 40 ms, zu träge für Bewegungen
     # Fest eingetragen, weil Windows für .js manchmal den falschen Typ liefert
     extensions_map = {
         **SimpleHTTPRequestHandler.extensions_map,
@@ -495,6 +742,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply(state())
         elif url.path == "/api/models":
             self.reply(list_models())
+        elif url.path == "/api/events":
+            self.stream(query)
+        elif url.path.startswith("/do/"):
+            self.external(url.path[4:])
         elif url.path == "/api/profiles":
             self.reply(read_profiles())
         elif url.path == "/api/log":
@@ -519,6 +770,46 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply({"error": "Gibt es nicht."}, 404)
         else:
             super().do_GET()
+
+    def external(self, path):
+        """Für Stream Deck und Ähnliches: /do/mood/happy oder /do/emote/wave einfach aufrufen."""
+        # Fremde Webseiten sollen das nicht heimlich auslösen können
+        if self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"):
+            return self.reply({"error": "Nicht erlaubt."}, 403)
+        try:
+            run_action(path.strip("/").replace("/", ":"))
+            self.reply({"ok": True, "mood": mood})
+        except UserError as e:
+            self.reply({"error": str(e)}, 404)
+
+    def stream(self, query):
+        """Dauerverbindung (Server-Sent Events): schickt Befehle sofort an alle offenen Seiten."""
+        global last_contact
+        keys_only = query.get("keys") == "1"
+        me = Listener(obs=query.get("obs") == "1")
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        listeners.append(me)
+        if me.obs:
+            log("OBS-Quelle verbunden")
+        if keys_only:
+            me.put(json.dumps({"hotkeys": hotkeys["run"]}).encode())
+        try:
+            while True:
+                items = me.take(10)
+                body = b"".join(b"data: " + i + b"\n\n" for i in items) or b": da\n\n"
+                self.wfile.write(body)
+                self.wfile.flush()
+                if not keys_only:
+                    last_contact = time.monotonic()
+        except OSError:
+            pass
+        finally:
+            listeners.remove(me)
+            if me.obs:
+                log("OBS-Quelle getrennt")
 
     def body_json(self):
         size = int(self.headers.get("Content-Length") or 0)
@@ -552,6 +843,9 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/figures": self.upload_figure,
             "/api/figures/import": self.import_veadomini,
             "/api/update": self.post_update,
+            "/api/command": self.post_command,
+            "/api/track": self.post_track,
+            "/api/hotkeys": self.post_hotkeys,
             "/api/profiles": self.post_profile,
             "/api/profiles/load": self.load_profile,
             "/api/restart": self.post_restart,
@@ -568,11 +862,15 @@ class Handler(SimpleHTTPRequestHandler):
         url = urlsplit(self.path)
         target = parse_qs(url.query).get("id", [""])[0]
         action = {"/api/figures": self.delete_figure, "/api/profiles": self.delete_profile}.get(url.path, self.delete_model)
+        slot = parse_qs(url.query).get("slot", [None])[0]
+        if slot is not None and url.path == "/api/figures":
+            return self.handle_write(lambda: self.delete_figure_image(target, slot))
         self.handle_write(lambda: action(target))
 
     def post_settings(self):
         changes = self.body_json()
         before = settings["model"]
+        keys_before = [settings[k] for k in ("keys", "global_keys", "modifier")]
         if "model" in changes and not model_path(str(changes["model"])):
             raise UserError("Dieses Modell gibt es nicht mehr.")
         if changes.get("figure", DEFAULTS["figure"]) != DEFAULTS["figure"] and not figure_dir(str(changes["figure"])):
@@ -580,7 +878,42 @@ class Handler(SimpleHTTPRequestHandler):
         write_settings(changes)
         if settings["model"] != before:
             log(f"Modell gewechselt: {settings['model'].split('/', 1)[1]}")
+        if keys_before != [settings[k] for k in ("keys", "global_keys", "modifier")]:
+            start_hotkeys()
+        broadcast({"sync": True})
         return state()
+
+    def post_command(self):
+        data = self.body_json()
+        if "move" in data:
+            m = data["move"]
+            if not (isinstance(m, list) and len(m) == 2 and all(x in (-1, 0, 1) for x in m)):
+                raise UserError("Ungültige Anfrage.")
+            # nr sortiert überholte Anfragen aus, sonst läuft die Figur nach dem Loslassen weiter
+            broadcast({"move": m, "run": data.get("run") is True, "from": str(data.get("from"))[:40], "nr": int(data.get("nr", 0))})
+        else:
+            run_action(str(data.get("do")))
+        return {"mood": mood}
+
+    def post_track(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= 30000:
+            self.close_connection = True
+            raise UserError("Ungültige Anfrage.")
+        data = json.loads(self.rfile.read(size))
+        if not isinstance(data, dict) or "track" not in data:
+            raise UserError("Ungültige Anfrage.")
+        broadcast(json.dumps({"track": data["track"]}, separators=(",", ":")).encode(), track=True)
+
+    def post_hotkeys(self):
+        data = self.body_json()
+        with lock:
+            if data.get("run") != hotkeys["run"]:
+                return
+            error = data.get("error")
+            failed = [k for k in data.get("failed", []) if k in KEYS]
+            hotkeys.update(failed=failed, error=error if isinstance(error, str) else None, ready=True)
+        log("Globale Tasten: " + (hotkeys["error"] or (f"belegt sind {', '.join(failed)}" if failed else "aktiv")))
 
     def post_profile(self):
         """Speichert die aktuellen Einstellungen oder die aus einer Datei unter einem Namen."""
@@ -597,7 +930,7 @@ class Handler(SimpleHTTPRequestHandler):
                 raise UserError("Mehr als 50 Profile gehen nicht.")
             # Fehlende Modelle beim Namen behalten, sie können später noch dazukommen
             keep = {k: given[k] for k in ("model", "figure") if isinstance(given.get(k), str) and len(given[k]) < 200}
-            profiles[name] = {**clean_settings(given), **keep}
+            profiles[name] = {k: v for k, v in {**clean_settings(given), **keep}.items() if k not in OWN}
             save_json(PROFILES, profiles)
         log(f"Profil gespeichert: {name}")
 
@@ -611,7 +944,8 @@ class Handler(SimpleHTTPRequestHandler):
             missing.append("das 3D-Modell")
         if profile.get("figure") != DEFAULTS["figure"] and not figure_dir(str(profile.get("figure"))):
             missing.append("die 2D-Figur")
-        write_settings({**DEFAULTS, **profile})
+        write_settings({k: v for k, v in {**DEFAULTS, **profile}.items() if k not in OWN})
+        broadcast({"sync": True})
         log(f"Profil geladen: {name}")
         return {**state(), "missing": missing}
 
@@ -703,14 +1037,25 @@ class Handler(SimpleHTTPRequestHandler):
         body = self.rfile.read(size)
         if len(body) != size:
             raise UserError("Übertragung abgebrochen.")
-        ids = []
+        if body.startswith(b"{"):  # schon im Browser ausgepackt (.veado)
+            states = []
+            for s in json.loads(body)["states"][:10]:
+                images = {k: base64.b64decode(v, validate=True) for k, v in s["images"].items() if k in ("normal", "mouth", "blink", "both")}
+                if "normal" not in images or any(image_type(i[:12]) is None or len(i) > MAX_IMAGE for i in images.values()):
+                    raise UserError("In der Datei sind keine passenden Bilder.")
+                states.append((str(s["name"])[:60], images))
+            if not states:
+                raise UserError("In der Datei sind keine passenden Bilder.")
+        else:
+            states = read_veadomini(body)
+        moods = states_to_moods(states)
         with lock:
-            for images in read_veadomini(body):
-                path = self.new_figure(query.get("name", "Figur"))
+            path = self.new_figure(query.get("name", "Figur"))
+            for m, (_name, images) in moods.items():
                 for slot, image in images.items():
-                    (path / slot).write_bytes(image)
-                ids.append(f"user/{path.name}")
-        return {"id": ids[0], "count": len(ids)}
+                    target = slot if m == "neutral" else f"mood_{m}" + ("" if slot == "normal" else f"_{slot}")
+                    (path / target).write_bytes(image)
+        return {"id": f"user/{path.name}", "moods": {m: name for m, (name, _images) in moods.items()}}
 
     def delete_figure(self, figure_id):
         path = figure_dir(figure_id)
@@ -720,6 +1065,13 @@ class Handler(SimpleHTTPRequestHandler):
         if settings["figure"] == figure_id:
             write_settings({"figure": DEFAULTS["figure"]})
         log(f"2D-Figur entfernt: {path.name}")
+
+    def delete_figure_image(self, figure_id, slot):
+        path = figure_dir(figure_id)
+        if not path or slot not in SLOTS or not slot.startswith("mood_"):
+            raise UserError("Dieses Bild gibt es nicht.")
+        for s in {slot, slot + "_blink", slot + "_both"} & set(SLOTS) if not slot.endswith("_mouth") else {slot, slot[:-6] + "_both"}:
+            (path / s).unlink(missing_ok=True)
 
     def delete_model(self, model_id):
         path = model_path(model_id)
@@ -772,6 +1124,8 @@ def state():
         return {
             "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
+            "mood": mood, "obs": sum(x.obs for x in listeners),
+            "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
         }
 
@@ -907,6 +1261,7 @@ def serve():
 
     threading.Thread(target=run, daemon=True).start()
     threading.Thread(target=check_update, daemon=True).start()
+    start_hotkeys()
     if as_app:
         threading.Thread(target=stop_when_unused, daemon=True).start()
     if open_browser:
@@ -944,6 +1299,8 @@ def supervise():
 if __name__ == "__main__":
     if sys.version_info < (3, 9):
         sys.exit("Python 3.9 oder neuer wird gebraucht: https://www.python.org/downloads/")
+    if "--hotkeys" in sys.argv:
+        sys.exit(hotkey_process())
     if "--serve" in sys.argv:
         settings = read_settings()
         sys.exit(serve())

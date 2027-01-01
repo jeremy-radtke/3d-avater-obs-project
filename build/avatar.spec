@@ -10,6 +10,9 @@ a = Analysis(
     [str(root / "launcher.py")],
     pathex=[str(root)],
     datas=[(str(root / "app"), "seed/app")] + [(str(root / f), "seed") for f in seed],
+    # Mehr als server.py heute braucht, damit spätere Updates ohne neue App auskommen
+    hiddenimports=["ctypes", "ctypes.util", "ctypes.wintypes", "queue", "socket", "ssl", "hashlib", "secrets", "uuid",
+                   "asyncio", "sqlite3", "csv", "html", "base64", "logging", "dataclasses", "enum", "math", "random", "wave"],
     excludes=["tkinter"],
 )
 pyz = PYZ(a.pure)

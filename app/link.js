@@ -2,9 +2,16 @@
 const win = Math.random().toString(36).slice(2);
 
 // Direkter Draht zwischen Dashboard und Avatar-Fenster im selben Browser, ohne Umweg über den Server
+const local = new Set();
+const deliver = (c) => local.forEach((fn) => fn(c));
 const channel = "BroadcastChannel" in window ? new BroadcastChannel("avatar") : null;
 export const sendCommand = (command) => channel?.postMessage(command);
-export const onCommand = (fn) => channel?.addEventListener("message", (e) => fn(e.data));
+export const onCommand = (fn) => local.add(fn);
+channel?.addEventListener("message", (e) => deliver(e.data));
+
+// Als Browser-Quelle in OBS: durchsichtig, ohne Bedienelemente und ohne eigene Kamera
+export const OBS = new URLSearchParams(location.search).has("obs");
+if (OBS) document.documentElement.classList.add("obs");
 
 export async function post(path, data) {
   const res = await fetch(path, {
@@ -29,9 +36,11 @@ export function connect(kind, tracker, onState) {
   // Erst Kamera und Mikrofon abgleichen, dann zeichnen lassen
   function apply(state) {
     const s = state.settings;
-    tracker.setInput({ camera: s.camera, mouth: s.mouth, mic: s.mic });
+    tracker.setInput({ camera: s.camera, mouth: s.mouth, mic: s.mic, calibration: s.calibration });
     onState(state);
   }
+  // Befehle aus Dashboard, Tasten und Stream Deck kommen über den Server, verbindet sich selbst neu
+  new EventSource("/api/events" + (OBS ? "?obs=1" : "")).onmessage = (e) => deliver(JSON.parse(e.data));
   // Pegelanzeige im Dashboard
   setInterval(() => tracker.micOn && sendCommand({ level: tracker.micDb }), 100);
   async function sync() {
@@ -47,7 +56,7 @@ export function connect(kind, tracker, onState) {
       fps: String(tracker.fps),
     });
     try {
-      const res = await fetch("/api/state?" + q);
+      const res = await fetch("/api/state" + (OBS ? "" : "?" + q)); // OBS zählt nicht als Avatar-Fenster
       const state = await res.json();
       if (!res.ok) return;
       // Nach einem Update mit den neuen Dateien weitermachen
@@ -68,8 +77,26 @@ export function connect(kind, tracker, onState) {
   };
 }
 
+// Laufen: nr sortiert Anfragen aus, die sich unterwegs überholt haben
+let nr = Date.now();
+export const sendMove = (x, z, run) => post("/api/command", { move: [x, z], run, from: win, nr: ++nr }).catch(() => {});
+const lastNr = {};
+export function freshMove(c) {
+  if (c.nr <= (lastNr[c.from] || 0)) return false;
+  lastNr[c.from] = c.nr;
+  return true;
+}
+
+// Belegte Tasten im Avatar-Fenster. Dasselbe geht mit Zusatztaste auch in anderen Programmen.
+export function actionFor(e, keys) {
+  const key = /^F\d+$/.test(e.code) ? e.code : /^Digit\d$/.test(e.code) ? e.code.slice(5) : null;
+  return key && Object.keys(keys || {}).find((a) => keys[a] === key);
+}
+export const run = (action) => post("/api/command", { do: action }).catch(() => {});
+
 // Hintergrund setzen. Bedienelemente verschwinden erst, wenn alles läuft.
 export function applyBackground(name, running) {
+  if (OBS) return;
   const b = document.body.classList;
   b.toggle("green", name === "green");
   b.toggle("magenta", name === "magenta");

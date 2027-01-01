@@ -22,11 +22,15 @@ Nötig sind ein aktueller Browser, eine Webcam und Internet für die 3D- und Erk
 
 Beim Start öffnet sich das Dashboard. Dort stehen auch die Schritte für OBS und eigene Modelle. Unter „Programm“ kannst du neu starten, beenden und aktualisieren. Sind 15 Minuten lang keine Seiten mehr offen, beendet sich die App selbst.
 
-Eigene 3D-Modelle brauchen das Format `.vrm`, eigene 2D-Figuren ein bis vier PNG-Bilder. Avatare aus veadotube mini 1.4 (`.veadomini`) und PNGTuber Plus (`.save`) lassen sich importieren. Live2D ist nicht dabei, weil der Hersteller für solche Programme eine eigene Genehmigung verlangt.
+Eigene 3D-Modelle brauchen das Format `.vrm`, eigene 2D-Figuren ein bis vier PNG-Bilder. Avatare aus veadotube mini (`.veado`, `.veadomini` ab 1.4) und PNGTuber Plus (`.save`) lassen sich importieren. Live2D ist nicht dabei, weil der Hersteller für solche Programme eine eigene Genehmigung verlangt.
 
 Der Mund folgt der Kamera, dem Mikrofon oder beidem. Nur mit Mikrofon geht es auch ganz ohne Kamera. Einstellungen lassen sich im Dashboard als Profil speichern und als Datei weitergeben.
 
-Tasten im Avatar-Fenster: `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messwerte. Nur in 3D: `F` ganzer Körper, Pfeiltasten laufen, `Shift` rennen, `1` bis `5` Emotes, `0` zur Mitte.
+In OBS kommt der Avatar als Browser-Quelle mit durchsichtigem Hintergrund, zum Beispiel `http://127.0.0.1:8420/3d.html?obs=1`. Diese Seite hat keine Kamera, sie zeichnet die Bewegungen aus dem Avatar-Fenster nach.
+
+Tasten im Avatar-Fenster: `F1` bis `F10` Stimmungen, `9` kalibrieren, `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messwerte. Nur in 3D: `F` ganzer Körper, Pfeiltasten laufen, `Shift` rennen, `1` bis `5` Emotes, `0` zur Mitte. Stimmungen und Emotes sind im Dashboard umbelegbar und gehen mit Zusatztaste auch in Spielen. Dafür ist die App ab Version 1.4.0 nötig, ein Update über den Knopf reicht nicht.
+
+Für Stream Deck und Ähnliches: `http://127.0.0.1:8420/do/mood/happy`, `/do/emote/wave`, `/do/calibrate`.
 
 ## Update veröffentlichen
 
@@ -44,6 +48,8 @@ In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
 - `app/3d.html`, `avatar3d.js`: 3D-Avatar (VRM)
 - `app/mic.js`: Mundbewegung über das Mikrofon
 - `app/motion.js`: Laufen und Emotes
+- `app/mood.js`: Stimmungen
+- `app/remote.js`: überträgt die Bewegungen an die OBS-Quelle
 - `app/arms3d.js`: Arme und Finger der 3D-Modelle
 - `app/2d.html`, `avatar2d.js`, `arms2d.js`, `figure2d.js`, `rig2d.js`: 2D-Comic, Hände und eigene Figuren
 - `app/tracking.js`, `hands.js`: Erkennung von Gesicht und Händen

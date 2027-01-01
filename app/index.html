@@ -13,10 +13,11 @@
     <nav aria-label="Bereiche">
       <a href="#mund">Mund</a>
       <a href="#profile">Profile</a>
+      <a href="#tasten">Stimmungen</a>
       <a href="#bewegen">Laufen</a>
       <a href="#modelle">3D-Modelle</a>
       <a href="#figuren">2D-Figuren</a>
-      <a href="#obs">Mit OBS verbinden</a>
+      <a href="#obs">OBS</a>
       <a href="#hilfe">Hilfe</a>
       <a href="#update">Programm<span id="updateDot" class="dot" hidden></span></a>
     </nav>
@@ -32,7 +33,7 @@
       </div>
       <div class="panel">
         <h1 id="modelName">Dein Avatar</h1>
-        <p class="lead">Öffne das Avatar-Fenster, klick dort auf „Starten“ und nimm das Fenster in OBS auf.</p>
+        <p class="lead">Öffne das Avatar-Fenster, klick dort auf „Starten“ und füge in OBS die <a href="#obs">Browser-Quelle</a> hinzu.</p>
         <div class="row">
           <button id="open3d" class="primary" type="button">3D-Avatar öffnen</button>
           <button id="open2d" type="button">2D-Avatar öffnen</button>
@@ -44,7 +45,7 @@
             <label><input type="radio" name="background" value="green" /><span>Grün</span></label>
             <label><input type="radio" name="background" value="magenta" /><span>Magenta</span></label>
           </div>
-          <p class="note">Grün für OBS. Magenta, wenn dein Modell selbst grüne Haare oder Kleidung hat.</p>
+          <p class="note">Nur fürs Avatar-Fenster, die Browser-Quelle in OBS ist immer durchsichtig. Magenta, wenn dein Modell selbst grüne Haare oder Kleidung hat.</p>
         </fieldset>
         <fieldset>
           <legend>Ansicht in 3D</legend>
@@ -89,6 +90,15 @@
             <input type="checkbox" id="camera" data-setting="camera" role="switch" />
             <span><b>Kamera nutzen</b><small>Aus: nur Mikrofon, die Figur blinzelt von selbst.</small></span>
           </label>
+          <div class="group">
+            <b>Gerade sitzen</b>
+            <p class="note">Schaut der Avatar schief, weil die Kamera seitlich oder zu tief steht? Setz dich normal hin und kalibriere.</p>
+            <div class="row">
+              <button type="button" id="calibrate">Kalibrieren</button>
+              <button type="button" id="uncalibrate" class="quiet">Zurücksetzen</button>
+            </div>
+            <p id="calibrateMessage" class="message" role="status"></p>
+          </div>
         </div>
         <div class="box">
           <h3>Bewegung der 2D-Figuren</h3>
@@ -124,7 +134,7 @@
 
     <section id="profile">
       <h2>Profile</h2>
-      <p class="note">Merkt sich alle Einstellungen, auch Modell und Figur. Modelle selbst stecken nicht in der Datei.</p>
+      <p class="note">Merkt sich alle Einstellungen, auch Modell und Figur. Tasten und Kalibrierung bleiben, wie sie auf diesem Rechner sind. Modelle selbst stecken nicht in der Datei.</p>
       <form id="profileForm" class="row">
         <input id="profileName" class="text" aria-label="Name für das Profil" placeholder="Name, z. B. Stream" maxlength="60" required autocomplete="off" />
         <button type="submit">Aktuelles speichern</button>
@@ -135,9 +145,53 @@
       <ul id="profiles" class="profiles"></ul>
     </section>
 
+    <section id="tasten">
+      <h2>Stimmungen und Tasten</h2>
+      <div class="box">
+        <div class="row" role="group" aria-label="Stimmung">
+          <button type="button" data-mood="neutral"><kbd data-key="mood:neutral"></kbd> Neutral</button>
+          <button type="button" data-mood="happy"><kbd data-key="mood:happy"></kbd> Fröhlich</button>
+          <button type="button" data-mood="angry"><kbd data-key="mood:angry"></kbd> Wütend</button>
+          <button type="button" data-mood="sad"><kbd data-key="mood:sad"></kbd> Traurig</button>
+          <button type="button" data-mood="relaxed"><kbd data-key="mood:relaxed"></kbd> Entspannt</button>
+          <button type="button" data-mood="surprised"><kbd data-key="mood:surprised"></kbd> Überrascht</button>
+          <button type="button" data-mood="tired"><kbd data-key="mood:tired"></kbd> Müde</button>
+          <button type="button" data-mood="wink"><kbd data-key="mood:wink"></kbd> Zwinkern</button>
+          <button type="button" data-mood="skeptical"><kbd data-key="mood:skeptical"></kbd> Skeptisch</button>
+          <button type="button" data-mood="shocked"><kbd data-key="mood:shocked"></kbd> Geschockt</button>
+        </div>
+        <p class="note">Geht in 3D und 2D. Dieselbe Stimmung nochmal schaltet zurück auf Neutral. Für eigene 2D-Figuren kannst du unter „2D-Figuren“ pro Stimmung ein Bild hinterlegen.</p>
+      </div>
+      <div class="box">
+        <label class="switch">
+          <input type="checkbox" id="global_keys" role="switch" />
+          <span><b>Tasten auch in Spielen und anderen Programmen</b><small>Stimmungen und Emotes gehen dann überall, mit einer Zusatztaste davor.</small></span>
+        </label>
+        <div id="globalBox" class="group">
+          <label class="pick">Zusatztaste <select id="modifier">
+            <option value="ctrl+shift" data-mac="Ctrl + Shift" data-win="Strg + Shift"></option>
+            <option value="ctrl+alt" data-mac="Ctrl + Option" data-win="Strg + Alt"></option>
+            <option value="alt+shift" data-mac="Option + Shift" data-win="Alt + Shift"></option>
+          </select></label>
+          <p id="hotkeyNote" class="note" role="status"></p>
+        </div>
+        <p id="fnNote" class="note" hidden>Auf dem Mac bei F-Tasten zusätzlich <kbd>fn</kbd> halten, wenn sie sonst Helligkeit und Lautstärke regeln.</p>
+        <details>
+          <summary>Tasten ändern</summary>
+          <div id="keys" class="keys"></div>
+          <button type="button" id="keysReset">Standard wiederherstellen</button>
+        </details>
+        <details>
+          <summary>Stream Deck und andere Programme</summary>
+          <p>Mit Zusatztaste geht jedes Gerät, das Tastenkürzel senden kann. Ohne Tastenkürzel ruft eine Aktion wie „Website“ mit „GET-Anfrage im Hintergrund“ diese Adressen auf:</p>
+          <ul id="links"></ul>
+        </details>
+      </div>
+    </section>
+
     <section id="bewegen">
       <h2>Laufen und Emotes</h2>
-      <p class="note">Nur im 3D-Fenster. Laufen geht in der Ansicht „Ganzer Körper“. Erkannte Hände haben Vorrang vor der Armbewegung.</p>
+      <p class="note">Nur in 3D. Laufen geht in der Ansicht „Ganzer Körper“. Erkannte Hände haben Vorrang vor der Armbewegung.</p>
       <div class="moves">
         <div class="pad" role="group" aria-label="Figur laufen lassen">
           <button type="button" data-move="0,-1" aria-label="Nach hinten laufen">↑</button>
@@ -147,14 +201,14 @@
         </div>
         <div class="emotes">
           <div class="row">
-            <button type="button" data-emote="wave"><kbd>1</kbd> Winken</button>
-            <button type="button" data-emote="cheer"><kbd>2</kbd> Jubeln</button>
-            <button type="button" data-emote="dance"><kbd>3</kbd> Tanzen</button>
-            <button type="button" data-emote="bow"><kbd>4</kbd> Verbeugen</button>
-            <button type="button" data-emote="jump"><kbd>5</kbd> Springen</button>
-            <button type="button" id="center"><kbd>0</kbd> Zur Mitte</button>
+            <button type="button" data-emote="wave"><kbd data-key="emote:wave"></kbd> Winken</button>
+            <button type="button" data-emote="cheer"><kbd data-key="emote:cheer"></kbd> Jubeln</button>
+            <button type="button" data-emote="dance"><kbd data-key="emote:dance"></kbd> Tanzen</button>
+            <button type="button" data-emote="bow"><kbd data-key="emote:bow"></kbd> Verbeugen</button>
+            <button type="button" data-emote="jump"><kbd data-key="emote:jump"></kbd> Springen</button>
+            <button type="button" id="center"><kbd data-key="center"></kbd> Zur Mitte</button>
           </div>
-          <p class="note">Im Avatar-Fenster gehen auch die Zahlen, die Pfeiltasten und <kbd>Shift</kbd> zum Rennen. <kbd>F</kbd> wechselt die Ansicht.</p>
+          <p class="note">Im Avatar-Fenster gehen auch diese Tasten, die Pfeiltasten und <kbd>Shift</kbd> zum Rennen. <kbd>F</kbd> wechselt die Ansicht.</p>
           <p id="moveMessage" class="message" role="status"></p>
         </div>
       </div>
@@ -191,13 +245,13 @@
           <input type="file" id="figureFile" accept=".veadomini,.veado,.save" hidden />
         </div>
       </div>
-      <p class="note">Avatare aus veadotube mini (<code>.veadomini</code>) und PNGTuber Plus (<code>.save</code>) direkt importieren oder aus bis zu vier PNGs selbst bauen.</p>
+      <p class="note">Avatare aus veadotube mini (<code>.veado</code>, <code>.veadomini</code>) und PNGTuber Plus (<code>.save</code>) direkt importieren oder aus bis zu vier PNGs selbst bauen.</p>
       <p id="figureMessage" class="message" role="status"></p>
       <ul id="figures" class="models"></ul>
       <details>
         <summary>Welche 2D-Modelle gehen und warum kein Live2D?</summary>
         <ul>
-          <li><b>veadotube mini:</b> Dateien aus Version 1.4 (<code>.veadomini</code>). Bei neueren <code>.veado</code>-Dateien dort „export image“ nutzen und die PNGs hier einbauen.</li>
+          <li><b>veadotube mini:</b> <code>.veado</code> und <code>.veadomini</code> ab Version 1.4. Mehrere Zustände landen auf den Stimmungen. Von animierten Bildern wird das erste genommen, Effekte und Tastenkürzel nicht.</li>
           <li><b><a href="https://kaiakairos.itch.io/pngtuber-plus" target="_blank" rel="noopener">PNGTuber Plus</a>:</b> <code>.save</code> mit Wackeln und Nachziehen. Übernommen wird das erste Kostüm, ohne Tastenkürzel und Masken.</li>
           <li><b>Eigene Bilder:</b> PNG oder WebP mit durchsichtigem Hintergrund, alle gleich groß und die Figur immer an derselben Stelle.</li>
           <li><b>Vier Zustände:</b> normal, Mund offen, Augen zu, Mund offen mit Augen zu. Fehlt eins, wird das normale Bild gezeigt.</li>
@@ -209,26 +263,38 @@
 
     <section id="obs">
       <h2>Mit OBS verbinden</h2>
-      <div class="segments tabs" role="group" aria-label="Betriebssystem">
-        <label><input type="radio" name="os" value="mac" checked /><span>macOS</span></label>
-        <label><input type="radio" name="os" value="win" /><span>Windows</span></label>
-      </div>
+      <p>Der Hintergrund ist automatisch durchsichtig, ohne Greenscreen und ohne Zuschneiden.</p>
       <ol class="steps">
-        <li><b>Avatar-Fenster öffnen</b>Oben auf „3D-Avatar öffnen“ oder „2D-Avatar öffnen“ klicken, im neuen Fenster „Starten“ und den Zugriff erlauben.</li>
-        <li><b>Hintergrund auf Grün stellen</b>Oben im Dashboard oder mit <kbd>G</kbd> im Avatar-Fenster. Die Knöpfe im Avatar-Fenster verschwinden dann automatisch.</li>
-        <li data-os="mac"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „macOS-Bildschirmaufnahme“, Methode „Fensteraufnahme“ und das Fenster „Avatar 3D“ oder „Avatar 2D“ wählen. Mauszeiger ausblenden.</li>
-        <li data-os="win"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „Fensteraufnahme“ und das Fenster „Avatar 3D“ oder „Avatar 2D“ wählen. Bleibt es schwarz, die Aufnahmemethode auf „Windows 10“ stellen. Mauszeiger ausblenden.</li>
-        <li><b>Rand wegschneiden</b>Quelle anklicken, <kbd data-os="mac">Option</kbd><kbd data-os="win">Alt</kbd> halten und den oberen Rand nach unten ziehen, bis die Fensterleiste weg ist.</li>
-        <li><b>Grün entfernen</b>Rechtsklick auf die Quelle, „Filter“, dann <b class="in">+</b> und „Chroma Key“. Farbe Grün, bei Magenta die Farbe selbst auswählen.</li>
+        <li><b>Avatar-Fenster starten</b>Oben „3D-Avatar öffnen“ oder „2D-Avatar öffnen“, dort „Starten“ und den Zugriff erlauben. Das Fenster bleibt offen, darf aber hinter anderen liegen. Nur nicht minimieren.</li>
+        <li><b>Adresse kopieren</b>
+          <span class="row"><button type="button" data-copy="3d.html">Adresse für 3D kopieren</button><button type="button" data-copy="2d.html">Adresse für 2D kopieren</button></span>
+          <code id="obsUrl"></code></li>
+        <li><b>Browser-Quelle anlegen</b>In OBS unter Quellen auf <b class="in">+</b>, dann „Browser“. Adresse einfügen, Breite und Höhe auf 1080 stellen, fertig.</li>
         <li><b>In Videocalls nutzen</b>In OBS „Virtuelle Kamera starten“ und in Zoom, Teams oder Discord „OBS Virtual Camera“ auswählen.</li>
       </ol>
-      <p class="tip"><b>Nicht die Browser-Quelle nehmen.</b> Die öffnet die Seite ein zweites Mal ohne Kamera, und der Avatar bewegt sich nicht.</p>
+      <p id="obsState" class="tip" role="status"></p>
+      <p class="note">Starte den 3D-Avatar vor OBS. Ist die Quelle leer, in ihren Eigenschaften auf „Cache der aktuellen Seite aktualisieren“ klicken.</p>
+      <details>
+        <summary>Alternative: Fenster aufnehmen mit Greenscreen</summary>
+        <div class="segments tabs" role="group" aria-label="Betriebssystem">
+          <label><input type="radio" name="os" value="mac" checked /><span>macOS</span></label>
+          <label><input type="radio" name="os" value="win" /><span>Windows</span></label>
+        </div>
+        <ul>
+          <li>Hintergrund auf Grün stellen, oben im Dashboard oder mit <kbd>G</kbd> im Avatar-Fenster.</li>
+          <li data-os="mac">In OBS „macOS-Bildschirmaufnahme“ hinzufügen, Methode „Fensteraufnahme“, Fenster „Avatar 3D“ oder „Avatar 2D“. Mauszeiger ausblenden.</li>
+          <li data-os="win">In OBS „Fensteraufnahme“ hinzufügen, Fenster „Avatar 3D“ oder „Avatar 2D“. Bleibt es schwarz, die Aufnahmemethode auf „Windows 10“ stellen.</li>
+          <li><kbd data-os="mac">Option</kbd><kbd data-os="win">Alt</kbd> halten und den oberen Rand der Quelle nach unten ziehen, bis die Fensterleiste weg ist.</li>
+          <li>Rechtsklick auf die Quelle, „Filter“, dann „Chroma Key“ mit Farbe Grün.</li>
+        </ul>
+      </details>
     </section>
 
     <section id="hilfe">
       <h2>Hilfe</h2>
       <details><summary>Irgendwas hängt</summary><p>Unten unter „Programm“ zuerst das Avatar-Fenster neu laden, dann das Programm neu starten. Die Kamera geht danach von selbst wieder an.</p></details>
-      <details><summary>Avatar friert in OBS ein</summary><p>Das Avatar-Fenster darf nicht minimiert oder komplett verdeckt sein. Browser halten unsichtbare Fenster an.</p></details>
+      <details><summary>Avatar friert in OBS ein</summary><p>Das Avatar-Fenster muss laufen und darf nicht minimiert sein. Hilft das nicht, lass einen kleinen Teil davon sichtbar, manche Browser halten verdeckte Fenster an. Bei der Aufnahme mit Greenscreen muss es immer sichtbar sein.</p></details>
+      <details><summary>Eine Taste geht im Spiel nicht</summary><p>Oben unter „Stimmungen und Tasten“ steht, welche Tasten ein anderes Programm schon belegt. Dann eine andere Zusatztaste wählen. Läuft das Spiel unter Windows als Administrator, kann es Tastenkürzel verschlucken.</p></details>
       <details><summary>Das Fenster fehlt in OBS oder ist schwarz</summary><p data-os="mac">Systemeinstellungen, „Datenschutz &amp; Sicherheit“, „Bildschirmaufnahme“: OBS erlauben und OBS neu starten.</p><p data-os="win">In den Eigenschaften der Fensteraufnahme eine andere Aufnahmemethode wählen.</p></details>
       <details><summary>Kamera oder Mikrofon startet nicht</summary><p>Zugriff im Browser für diese Seite erlauben. Prüfe auch, ob ein anderes Programm die Kamera gerade benutzt.</p></details>
       <details><summary>Der Mund geht bei jedem Geräusch auf oder gar nicht</summary><p>Oben unter „Mund“ die Empfindlichkeit verschieben. Der Balken muss beim Reden über die Markierung gehen und in Ruhe darunter bleiben.</p></details>
@@ -271,6 +337,15 @@
     </form>
   </dialog>
 
+  <dialog id="moodDialog" aria-labelledby="moodTitle">
+    <h2 id="moodTitle">Bilder für Stimmungen</h2>
+    <p class="note">PNG oder WebP, so groß wie das normale Bild. „Mund offen“ ist optional, ohne eigenes Bild bleibt die normale Figur.</p>
+    <p id="moodError" class="message bad" role="alert"></p>
+    <ul id="moodList" class="mood-list"></ul>
+    <input type="file" id="moodFile" accept="image/png,image/webp" hidden />
+    <div class="row"><button id="moodClose" class="primary" type="button">Fertig</button></div>
+  </dialog>
+
   <template id="card">
     <li class="card">
       <div class="thumb"><img alt="" loading="lazy" hidden /></div>
@@ -279,7 +354,7 @@
         <p class="meta"></p>
         <ul class="can"></ul>
         <p class="license"></p>
-        <div class="row"><button class="use" type="button"></button><button class="remove quiet" type="button">Entfernen</button></div>
+        <div class="row"><button class="use" type="button"></button><button class="moods" type="button" hidden>Stimmungen</button><button class="remove quiet" type="button">Entfernen</button></div>
       </div>
     </li>
   </template>

@@ -13,8 +13,8 @@ HEADERS = {"Origin": BASE, "X-Avatar": "1"}
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def call(path, post=False):
-    req = urllib.request.Request(BASE + path, data=b"{}" if post else None, headers=HEADERS if post else {})
+def call(path, post=False, data=None):
+    req = urllib.request.Request(BASE + path, data=json.dumps(data or {}).encode() if post else None, headers=HEADERS if post else {})
     with opener.open(req, timeout=3) as r:
         return json.loads(r.read())
 
@@ -50,6 +50,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         models = call("/api/models")
         assert models[0]["title"], models
         print("ok: Dashboard und Modell", flush=True)
+        call("/api/settings", post=True, data={"global_keys": True})
+        wait(lambda: call("/api/state")["hotkeys"]["ready"], 60, "globale Tasten antworten")
+        keys = call("/api/state")["hotkeys"]
+        print("Tasten:", keys, flush=True)
+        assert not keys["error"], keys
         first = call("/api/log")["started"]
         call("/api/restart", post=True)
         wait(lambda: call("/api/log")["started"] != first, 60, "Neustart")

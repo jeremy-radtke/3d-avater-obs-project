@@ -1,8 +1,10 @@
-import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold } from "./tracking.js";
+import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold, faceValues } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArms } from "./arms2d.js";
 import { createFigure } from "./figure2d.js";
-import { connect, applyBackground } from "./link.js";
+import { connect, applyBackground, onCommand, sendCommand, actionFor, run, OBS } from "./link.js";
+import { createRemote, share } from "./remote.js";
+import { createMood } from "./mood.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("cam");
@@ -30,31 +32,40 @@ const drawArms = createArms($("armsG"));
 const figure = createFigure($("figure"), $("avatar"));
 let settings = { background: "dark", hands: false, zoom: 1, figure: "builtin/comic", follow_x: 0, follow_y: 0, tilt: 0, bounce: 1, sway: 0.5, talk_only: false };
 let lastTs = 0;
+let obsOpen = false;
+const mood = createMood();
 
 // Kamera, FaceLandmarker und Glättung kommen aus tracking.js (geteilt mit der VRM-Version)
-const tracker = createTracker({
+const tracker = (OBS ? createRemote : createTracker)({
   video,
+  values: faceValues(),
+  hands: handTracker.hands,
   onUpdate: (ts) => {
+    const m = mood.update(Math.min((ts - lastTs) / 1000 || 0, 0.1));
     maybeDrawDebug(ts);
-    render(ts);
-    figure.update(S, ts, settings);
+    if (!document.hidden) {
+      render(ts, m);
+      figure.update(S, ts, settings, m);
+    }
+    if (obsOpen) share(tracker, handTracker.hands, ts);
     // Gezeichnete Figuren haben eigene Arme im Bild, dort nur die Hände zeigen
     drawArms(handTracker.hands, ts, Math.min((ts - lastTs) / 1000 || 0, 0.1), !figure.active);
     lastTs = ts;
   },
 });
-const S = tracker.values;
+const S = faceValues();
 
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
 
 const startMs = performance.now();
 
-function render(now) {
+const mix = (a, b) => Math.max(a, b);
+function render(now, m) {
   const t = (now - startMs) / 1000;
   const idle = !tracker.faceSeen;
   const yaw = S.yaw.v;
-  const pitch = S.pitch.v;
-  const roll = S.roll.v;
+  const pitch = S.pitch.v + m.pitch;
+  const roll = S.roll.v + m.roll;
 
   // Kopf neigt/dreht sich, leichter Atem-Versatz in der Ruhepose
   const headTx = yaw * 10 + (idle ? Math.sin(t * 0.8) * 2 : 0);
@@ -73,21 +84,22 @@ function render(now) {
   // Pupillen folgen dem Blick
   const px = S.gazeX.v * 6;
   const py = -S.gazeY.v * 5;
-  pupilL.setAttribute("transform", `translate(${px} ${py})`);
-  pupilR.setAttribute("transform", `translate(${px} ${py})`);
+  const pupil = 1 - 0.45 * m.small;
+  pupilL.setAttribute("transform", `translate(${130 + px} ${150 + py}) scale(${pupil}) translate(-130 -150)`);
+  pupilR.setAttribute("transform", `translate(${190 + px} ${150 + py}) scale(${pupil}) translate(-190 -150)`);
 
   // Lider schließen die Augen einzeln, umgerechnet damit die Augen ganz zugehen
-  const bL = blinkScale(S.blinkL.v);
-  const bR = blinkScale(S.blinkR.v);
+  const bL = mix(blinkScale(S.blinkL.v), m.lidL);
+  const bR = mix(blinkScale(S.blinkR.v), m.lidR);
   lidL.setAttribute("transform", `translate(0 ${bL * 44})`);
   lidR.setAttribute("transform", `translate(0 ${bR * 44})`);
 
   // Brauen links/rechts einzeln: innen und außen heben (auch nach oben versetzen), browDown zieht runter
-  const iu = S.browInnerUp.v;
-  const dl = S.browDownL.v;
-  const dr = S.browDownR.v;
-  const ol = S.browOuterL.v;
-  const orr = S.browOuterR.v;
+  const iu = mix(S.browInnerUp.v, m.browIn);
+  const dl = mix(S.browDownL.v, m.browDownL);
+  const dr = mix(S.browDownR.v, m.browDownR);
+  const ol = mix(S.browOuterL.v, m.browUp);
+  const orr = mix(S.browOuterR.v, mix(m.browUp, m.browUpR));
   browL.setAttribute(
     "transform",
     `translate(0 ${dl * 5 - (iu + ol) * 4}) rotate(${dl * 8 - iu * 12 + ol * 12} 125 110)`
@@ -98,8 +110,8 @@ function render(now) {
   );
 
   // Mund: jawOpen öffnet, smile lächelt
-  const s = S.smile.v;
-  const j = S.jaw.v;
+  const s = S.smile.v * (1 - m.on) + m.smile; // unter 0 zieht die Mundwinkel runter
+  const j = mix(S.jaw.v, m.jaw);
   mouthLine.setAttribute("d", `M136 ${212 - s * 8} Q160 ${212 + s * 14} 184 ${212 - s * 8}`);
   mouthLine.setAttribute("opacity", String(1 - Math.min(j * 1.6, 1)));
   if (j > 0.02) {
@@ -111,8 +123,9 @@ function render(now) {
   } else {
     mouthOpen.setAttribute("visibility", "hidden");
   }
-  blushL.setAttribute("opacity", String(s * 0.55));
-  blushR.setAttribute("opacity", String(s * 0.55));
+  const blush = String(Math.max(0, s * 0.55));
+  blushL.setAttribute("opacity", blush);
+  blushR.setAttribute("opacity", blush);
 }
 
 let lastDebugDraw = 0;
@@ -141,13 +154,16 @@ const change = connect("2d", tracker, (state) => {
   settings = state.settings;
   if (!resumed) {
     resumed = true;
-    resumeCamera(startBtn); // erst jetzt ist klar, ob Kamera oder Mikrofon gefragt sind
+    if (!OBS) resumeCamera(startBtn); // erst jetzt ist klar, ob Kamera oder Mikrofon gefragt sind
   }
+  obsOpen = !OBS && state.obs > 0;
+  mood.set(state.mood);
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
   document.body.style.setProperty("--zoom", settings.zoom);
   figure.show(settings.figure, state.figureImages);
-  if (settings.hands !== handTracker.enabled) {
+  if (OBS) handTracker.enabled = settings.hands;
+  else if (settings.hands !== handTracker.enabled) {
     handTracker.toggle().catch(() => {
       setStatus("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten.");
       save({ hands: false });
@@ -159,8 +175,21 @@ const save = (changes) => change(changes).catch((err) => setStatus("Nicht gespei
 window.addEventListener("keydown", (e) => {
   if (!shouldHandleKey(e)) return;
   const k = (e.key || "").toLowerCase();
-  if (k === "v") video.classList.toggle("show");
+  const action = actionFor(e, settings.keys);
+  if (action) {
+    e.preventDefault();
+    run(action);
+  } else if (k === "v") video.classList.toggle("show");
   else if (k === "d") debugEl.classList.toggle("hidden");
   else if (k === "g") save({ background: settings.background === "dark" ? "green" : "dark" });
   else if (k === "h") save({ hands: !settings.hands });
+});
+
+onCommand((c) => {
+  if (c.mood) mood.set(c.mood);
+  if (c.calibrate && !OBS) {
+    const pose = tracker.pose;
+    if (pose) save({ calibration: pose });
+    sendCommand({ calibrated: !!pose });
+  }
 });
