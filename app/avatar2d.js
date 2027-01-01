@@ -2,10 +2,11 @@ import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCa
 import { createHandTracker } from "./hands.js";
 import { createArms } from "./arms2d.js";
 import { createFigure } from "./figure2d.js";
-import { connect, applyBackground, onCommand, sendCommand, actionFor, run, OBS } from "./link.js";
-import { createRemote, share } from "./remote.js";
+import { connect, applyBackground, onCommand, sendCommand, actionFor, run, tellReady, OBS } from "./link.js";
+import { createRemote, share, setReact } from "./remote.js";
 import { createMood } from "./mood.js";
 import { createPlace } from "./place.js";
+import { power, setPower, createGate, createMeter } from "./power.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("cam");
@@ -36,6 +37,10 @@ let lastTs = 0;
 let obsOpen = false;
 const mood = createMood();
 const place = createPlace(); // nur auf der OBS-Seite, im Avatar-Fenster steht die Figur in der Mitte
+const due = createGate();
+const drawn = createMeter();
+const NO_HANDS = { left: null, right: null };
+let react = { mouth: true, head: true, hands: true, moods: true }; // einschränken geht nur auf der OBS-Seite
 const wrap = document.querySelector(".avatar-wrap");
 
 // Kamera, FaceLandmarker und Glättung kommen aus tracking.js (geteilt mit der VRM-Version)
@@ -44,6 +49,9 @@ const tracker = (OBS ? createRemote : createTracker)({
   values: faceValues(),
   hands: handTracker.hands,
   onUpdate: (ts) => {
+    if (obsOpen) share(tracker, handTracker.hands, ts); // läuft immer, auch wenn dieses Fenster seltener zeichnet
+    if (!due(ts, power.draw)) return;
+    drawn.hit(ts);
     const dt = Math.min((ts - lastTs) / 1000 || 0, 0.1);
     const m = mood.update(dt);
     if (OBS) {
@@ -56,9 +64,8 @@ const tracker = (OBS ? createRemote : createTracker)({
       render(ts, m);
       figure.update(S, ts, settings, m);
     }
-    if (obsOpen) share(tracker, handTracker.hands, ts);
     // Gezeichnete Figuren haben eigene Arme im Bild, dort nur die Hände zeigen
-    drawArms(handTracker.hands, ts, Math.min((ts - lastTs) / 1000 || 0, 0.1), !figure.active);
+    drawArms(react.hands ? handTracker.hands : NO_HANDS, ts, dt, !figure.active);
     lastTs = ts;
   },
 });
@@ -148,7 +155,7 @@ function maybeDrawDebug(ts) {
   lastDebugDraw = ts;
   const deg = 57.2958;
   debugEl.textContent =
-    `FPS ${tracker.fps} | Gesicht: ${tracker.faceSeen ? "ja" : "nein"} | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : "aus"}\n` +
+    `Bilder ${drawn.rate}/s | Gesicht: ${tracker.faceSeen ? "ja" : "nein"} (${tracker.faceInfo}) | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : "aus"}\n` +
     `yaw ${(S.yaw.v * deg).toFixed(1)}° pitch ${(S.pitch.v * deg).toFixed(1)}° roll ${(S.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${S.jaw.v.toFixed(2)} smile ${S.smile.v.toFixed(2)} blink L${S.blinkL.v.toFixed(2)} R${S.blinkR.v.toFixed(2)}\n` +
     `browIn ${S.browInnerUp.v.toFixed(2)} browOut L${S.browOuterL.v.toFixed(2)} R${S.browOuterR.v.toFixed(2)} down L${S.browDownL.v.toFixed(2)} R${S.browDownR.v.toFixed(2)}\n` +
@@ -170,13 +177,16 @@ const change = connect("2d", tracker, (state) => {
     if (!OBS) resumeCamera(startBtn); // erst jetzt ist klar, ob Kamera oder Mikrofon gefragt sind
   }
   obsOpen = !OBS && state.obs > 0;
-  mood.set(state.mood);
+  setPower(settings.power, OBS, obsOpen);
+  if (OBS) setReact((react = settings.react_2d));
+  mood.set(react.moods ? state.mood : "neutral");
   place.set(settings.place_2d);
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
   document.body.style.setProperty("--zoom", settings.zoom);
   figure.show(settings.figure, state.figureImages);
-  if (OBS) handTracker.enabled = settings.hands;
+  if (OBS) Promise.allSettled([...document.images].map((i) => i.decode())).then(() => tellReady("2d"));
+  if (OBS) handTracker.enabled = settings.hands && react.hands;
   else if (settings.hands !== handTracker.enabled) {
     handTracker.toggle().catch(() => {
       setStatus("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten.");
@@ -200,7 +210,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 onCommand((c) => {
-  if (c.mood) mood.set(c.mood);
+  if (c.mood && react.moods) mood.set(c.mood);
   if (c.calibrate && !OBS) {
     const pose = tracker.pose;
     if (pose) save({ calibration: pose });

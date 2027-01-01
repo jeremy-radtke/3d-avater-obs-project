@@ -38,6 +38,12 @@ function say(id, text, bad = false) {
   $(id).classList.toggle("bad", bad);
 }
 
+const POWER_NOTES = {
+  low: "Für Laptops und Spiele daneben: 30 Bilder pro Sekunde, Gesicht und Hände werden seltener ausgewertet.",
+  normal: "Bis 60 Bilder pro Sekunde. Ist OBS verbunden, zeichnet das Avatar-Fenster seltener, in OBS bleibt es flüssig.",
+  high: "Alles, was dein Rechner hergibt, mit voller Auflösung im Avatar-Fenster.",
+};
+
 // ---------- Zustand ----------
 
 function show(state) {
@@ -68,11 +74,16 @@ function show(state) {
   mood = state.mood;
   showMood();
   showKeys(state.hotkeys);
-  $("obsState").textContent = !state.obs
+  // Schon vor Version 1.12 angelegte Quellen zeigen fest 2D oder 3D
+  const oldSource = state.obs > 0 && !state.obsScene;
+  $("obsState").textContent = !state.obs && !state.obsScene
     ? "OBS ist noch nicht verbunden."
+    : oldSource ? "Deine OBS-Quelle nutzt noch die alte Adresse und läuft weiter. Zum Umschalten und für beide Avatare die neue von oben eintragen."
     : state.windows.some((w) => w.camera || w.mic) ? "OBS ist verbunden und bekommt deine Bewegungen." : "OBS ist verbunden. Jetzt noch das Avatar-Fenster öffnen und starten.";
-  showPlace(state.obs ? state.obsView : null);
-  has3d = state.obs > 0 || state.windows.some((w) => w.kind === "3d");
+  document.querySelector(`[name=power][value="${settings.power}"]`).checked = true;
+  $("powerNote").textContent = POWER_NOTES[settings.power];
+  showPlace(state.obsView);
+  has3d = state.obsKinds.includes("3d") || state.windows.some((w) => w.kind === "3d");
   const cam = state.windows.find((w) => w.camera || w.mic);
   micLive = state.windows.some((w) => w.mic);
   $("live").classList.toggle("on", !!cam);
@@ -559,6 +570,10 @@ const ACTIONS = [
   ...[...document.querySelectorAll("[data-emote]")].map((b) => ["emote:" + b.dataset.emote, b.lastChild.textContent.trim()]),
   ["center", "Zur Mitte"],
   ["calibrate", "Kalibrieren"],
+  ["show:3d", "OBS zeigt 3D"],
+  ["show:2d", "OBS zeigt 2D"],
+  ["show:both", "OBS zeigt beide"],
+  ["show:none", "OBS zeigt keinen"],
 ];
 const DEFAULT_KEYS = Object.fromEntries([
   ...MOODS.map(([m], i) => ["mood:" + m, "F" + (i + 1)]),
@@ -597,7 +612,7 @@ $("keys").replaceChildren(...ACTIONS.map(([action, name]) => {
   label.append(name, select);
   return label;
 }));
-$("links").replaceChildren(...["mood:happy", "emote:wave", "calibrate"].map((a) => {
+$("links").replaceChildren(...["mood:happy", "emote:wave", "show:both"].map((a) => {
   const li = document.createElement("li");
   const code = document.createElement("code");
   code.textContent = `${location.origin}/do/${a.replace(":", "/")}`;
@@ -628,7 +643,7 @@ function showKeys(hotkeys) {
 // ---------- Laufen und Emotes ----------
 
 function ready() {
-  say("moveMessage", has3d ? "" : "Erst oben den 3D-Avatar öffnen.", !has3d);
+  say("moveMessage", has3d ? "" : "Erst oben den 3D-Avatar öffnen oder in OBS zeigen.", !has3d);
   return has3d;
 }
 document.querySelectorAll("[data-emote]").forEach((b) => (b.onclick = () => ready() && act("emote:" + b.dataset.emote)));
@@ -1314,37 +1329,58 @@ $("updateApply").onclick = async () => {
 
 // ---------- Platz in der OBS-Szene ----------
 
-let view = { kind: null, w: 1920, h: 1080 }; // Größe der OBS-Quelle, sobald sie sich gemeldet hat
+let view = null; // Größe der OBS-Quelle, sobald sie sich gemeldet hat
+let shown = null; // was OBS zuletzt zeigen sollte
 let placing = null; // Stand beim Ziehen, solange zählt die Abfrage nicht
 let placeTimer = null;
 let placeSent = Promise.resolve();
+const sceneBoxes = [...document.querySelectorAll(".scene-box")];
 const placeKind = () => document.querySelector("[name=placeKind]:checked").value;
 const placeNow = () => placing || settings["place_" + placeKind()];
 
+function pickKind(kind) {
+  if (kind === placeKind()) return;
+  placing = null;
+  document.querySelector(`[name=placeKind][value="${kind}"]`).checked = true;
+}
 function showPlace(obsView) {
-  if (obsView) {
-    if (obsView.kind !== view.kind) document.querySelector(`[name=placeKind][value="${obsView.kind}"]`).checked = true;
-    view = obsView;
+  view = obsView || view;
+  if (shown !== settings.show) {
+    shown = settings.show;
+    if (shown === "2d" || shown === "3d") pickKind(shown);
   }
+  document.querySelector(`[name=show][value="${settings.show}"]`).checked = true;
+  document.querySelector(`[name=front][value="${settings.front}"]`).checked = true;
+  $("frontBox").hidden = settings.show !== "both";
+  for (const c of document.querySelectorAll("[data-react]")) c.checked = settings["react_" + c.dataset.react][c.value];
   drawPlace();
 }
 function drawPlace() {
-  const [x, y, size, mirror] = placeNow();
-  const ratio = view.w / view.h;
-  const three = placeKind() === "3d";
+  const { w, h } = view || { w: 1920, h: 1080 };
+  const ratio = w / h;
   $("scene").style.aspectRatio = ratio;
-  const width = (size / ratio) * (three ? 1 : 320 / 340);
-  Object.assign($("sceneBox").style, { left: (x - width / 2) * 100 + "%", bottom: y * 100 + "%", width: width * 100 + "%", height: size * 100 + "%" });
   const m = models.find((k) => k.id === settings.model);
-  const src = three ? m?.hasThumb && thumbUrl(m) : [COMIC, ...figures].find((f) => f.id === settings.figure)?.images.normal;
-  $("sceneImg").hidden = !src;
-  if (src && $("sceneImg").getAttribute("src") !== src) $("sceneImg").src = src;
-  $("sceneImg").style.transform = mirror ? "scaleX(-1)" : "";
+  for (const box of sceneBoxes) {
+    const kind = box.dataset.kind;
+    const on = kind === placeKind();
+    const three = kind === "3d";
+    const [x, y, size, mirror] = on ? placeNow() : settings["place_" + kind];
+    const width = (size / ratio) * (three ? 1 : 320 / 340);
+    box.hidden = !on && settings.show !== "both";
+    box.classList.toggle("on", on);
+    Object.assign(box.style, { left: (x - width / 2) * 100 + "%", bottom: y * 100 + "%", width: width * 100 + "%", height: size * 100 + "%", zIndex: kind === settings.front ? 2 : 1 });
+    const src = three ? m?.hasThumb && thumbUrl(m) : [COMIC, ...figures].find((f) => f.id === settings.figure)?.images.normal;
+    const img = box.firstElementChild;
+    img.hidden = !src;
+    if (src && img.getAttribute("src") !== src) img.src = src;
+    img.style.transform = mirror ? "scaleX(-1)" : "";
+  }
+  const [, , size, mirror] = placeNow();
   if (!$("placeSize").matches(":active")) $("placeSize").value = size;
   $("placeSizeOut").textContent = Math.round(size * 100) + " %";
   $("placeMirror").checked = !!mirror;
-  $("sceneNote").textContent = view.kind
-    ? `Deine OBS-Quelle ist ${view.w} x ${view.h} groß.${Math.abs(ratio - 16 / 9) > 0.05 ? " Stell sie auf die Größe deiner Szene, dann hat der Avatar überall Platz." : ""}`
+  $("sceneNote").textContent = view
+    ? `Deine OBS-Quelle ist ${w} x ${h} groß.${Math.abs(ratio - 16 / 9) > 0.05 ? " Stell sie auf die Größe deiner Szene, dann hat der Avatar überall Platz." : ""}`
     : "Sobald die Quelle in OBS läuft, hat diese Fläche die gleiche Form.";
 }
 // Beim Ziehen höchstens alle 100 ms speichern, am Ende immer
@@ -1368,32 +1404,44 @@ function setPlace(next, done = true) {
 }
 
 let dragFrom = null;
-$("sceneBox").onpointerdown = (e) => {
-  e.preventDefault(); // sonst markiert der Browser das Bild und bricht das Ziehen ab
-  $("sceneBox").focus({ preventScroll: true });
-  $("sceneBox").setPointerCapture(e.pointerId);
-  dragFrom = { x: e.clientX, y: e.clientY, place: [...placeNow()] };
-};
-$("sceneBox").onpointermove = (e) => {
-  if (!dragFrom) return;
-  const r = $("scene").getBoundingClientRect();
-  const [x, y, ...rest] = dragFrom.place;
-  let up = y - (e.clientY - dragFrom.y) / r.height;
-  if (Math.abs(up) < 0.03) up = 0; // am unteren Rand einrasten
-  setPlace([x + (e.clientX - dragFrom.x) / r.width, up, ...rest], false);
-};
-$("sceneBox").onpointerup = $("sceneBox").onpointercancel = () => {
-  if (!dragFrom) return;
-  dragFrom = null;
-  setPlace(placeNow());
-};
-$("sceneBox").onkeydown = (e) => {
-  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
-  if (!step) return;
-  e.preventDefault();
-  const [x, y, ...rest] = placeNow();
-  setPlace([x + step[0] * 0.01, y + step[1] * 0.01, ...rest]);
-};
+for (const box of sceneBoxes) {
+  box.onpointerdown = (e) => {
+    e.preventDefault(); // sonst markiert der Browser das Bild und bricht das Ziehen ab
+    pickKind(box.dataset.kind);
+    drawPlace();
+    box.focus({ preventScroll: true });
+    box.setPointerCapture(e.pointerId);
+    dragFrom = { x: e.clientX, y: e.clientY, place: [...placeNow()] };
+  };
+  box.onpointermove = (e) => {
+    if (!dragFrom) return;
+    const r = $("scene").getBoundingClientRect();
+    const [x, y, ...rest] = dragFrom.place;
+    let up = y - (e.clientY - dragFrom.y) / r.height;
+    if (Math.abs(up) < 0.03) up = 0; // am unteren Rand einrasten
+    setPlace([x + (e.clientX - dragFrom.x) / r.width, up, ...rest], false);
+  };
+  box.onpointerup = box.onpointercancel = () => {
+    if (!dragFrom) return;
+    dragFrom = null;
+    setPlace(placeNow());
+  };
+  box.onkeydown = (e) => {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    pickKind(box.dataset.kind);
+    const [x, y, ...rest] = placeNow();
+    setPlace([x + step[0] * 0.01, y + step[1] * 0.01, ...rest]);
+  };
+}
+for (const name of ["show", "front", "power"]) {
+  for (const r of document.querySelectorAll(`[name=${name}]`)) r.onchange = () => change({ [name]: r.value });
+}
+for (const c of document.querySelectorAll("[data-react]")) {
+  const key = "react_" + c.dataset.react;
+  c.onchange = () => change({ [key]: { ...settings[key], [c.value]: c.checked } });
+}
 document.querySelectorAll("[name=placeKind]").forEach((r) => (r.onchange = () => {
   placing = null;
   drawPlace();
@@ -1401,7 +1449,7 @@ document.querySelectorAll("[name=placeKind]").forEach((r) => (r.onchange = () =>
 document.querySelectorAll("[data-place]").forEach((b) => (b.onclick = () => {
   const [, , size, mirror] = placeNow();
   if (b.dataset.place === "reset") return setPlace([0.5, 0, 1, 0]);
-  const edge = (0.38 * size * view.h) / view.w; // Körper ganz im Bild, die Hände dürfen an den Rand
+  const edge = (0.38 * size * (view?.h || 9)) / (view?.w || 16); // Körper ganz im Bild, die Hände dürfen an den Rand
   setPlace([{ left: edge, middle: 0.5, right: 1 - edge }[b.dataset.place], 0, size, mirror]);
 }));
 $("placeSize").oninput = () => {
@@ -1413,21 +1461,16 @@ $("placeMirror").onchange = (e) => setPlace([...placeNow().slice(0, 3), e.target
 
 // ---------- OBS-Anleitung ----------
 
-const obsUrl = (page) => `${location.origin.replace("localhost", "127.0.0.1")}/${page}?obs=1`;
-$("obsUrl").textContent = obsUrl("3d.html");
-document.querySelectorAll("[data-copy]").forEach((b) => {
-  const text = b.textContent;
-  b.onclick = async () => {
-    $("obsUrl").textContent = obsUrl(b.dataset.copy);
-    try {
-      await navigator.clipboard.writeText(obsUrl(b.dataset.copy));
-      b.textContent = "Kopiert";
-      setTimeout(() => (b.textContent = text), 1500);
-    } catch {
-      getSelection().selectAllChildren($("obsUrl")); // dann von Hand kopieren
-    }
-  };
-});
+$("obsUrl").textContent = `${location.origin.replace("localhost", "127.0.0.1")}/obs.html`;
+$("obsCopy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("obsUrl").textContent);
+    $("obsCopy").textContent = "Kopiert";
+    setTimeout(() => ($("obsCopy").textContent = "Adresse kopieren"), 1500);
+  } catch {
+    getSelection().selectAllChildren($("obsUrl")); // dann von Hand kopieren
+  }
+};
 
 const showOs = (os) => (document.body.dataset.os = os);
 document.querySelectorAll("[name=os]").forEach((r) => (r.onchange = () => showOs(r.value)));

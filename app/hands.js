@@ -1,5 +1,6 @@
 import { HandLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import { WASM_BASE } from "./tracking.js";
+import { power, createGate } from "./power.js";
 
 const MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
@@ -11,7 +12,7 @@ export const HOLD_MS = 300; // so lange bleibt eine verlorene Hand stehen
 export function createHandTracker() {
   let landmarker = null;
   let loading = null;
-  let frame = 0;
+  const due = createGate();
   const hands = { left: null, right: null };
   const state = { enabled: false, ms: 0, hands };
 
@@ -60,7 +61,7 @@ export function createHandTracker() {
       const w = Math.hypot(a.x - b.x, (a.y - b.y) / aspect, a.z - b.z);
       face = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: Math.max(w, 0.04) };
     }
-    if (!state.enabled || !landmarker || frame++ % 2) return;
+    if (!state.enabled || !landmarker || !due(ts, power.hands)) return;
 
     const t0 = performance.now();
     const r = landmarker.detectForVideo(video, ts);

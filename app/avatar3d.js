@@ -4,10 +4,11 @@ import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold, faceValues } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArmRig } from "./arms3d.js";
-import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, OBS } from "./link.js";
-import { createRemote, share } from "./remote.js";
+import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, tellReady, OBS } from "./link.js";
+import { createRemote, share, setReact } from "./remote.js";
 import { createMood } from "./mood.js";
 import { createPlace } from "./place.js";
+import { power, setPower, createGate, createMeter } from "./power.js";
 import { createMotion } from "./motion.js";
 
 const handTracker = createHandTracker();
@@ -24,6 +25,11 @@ let obsOpen = false;
 const mood = createMood();
 const place = createPlace(); // nur auf der OBS-Seite, im Avatar-Fenster steht die Figur in der Mitte
 let spot = null;
+const due = createGate();
+const drawn = createMeter();
+const ALL = { mouth: true, head: true, hands: true, moods: true, emotes: true };
+const NO_HANDS = { left: null, right: null };
+let react = ALL; // einschränken geht nur auf der OBS-Seite
 const zoom = () => (OBS ? 1 : settings.zoom);
 let settings = { background: "dark", hands: false, zoom: 1, view: "portrait" };
 
@@ -67,6 +73,14 @@ window.addEventListener("resize", () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+// Auflösung je nach Stufe im Dashboard
+let ratio = 0;
+function usePower(level) {
+  setPower(level, OBS, obsOpen);
+  const next = Math.min(window.devicePixelRatio, power.ratio);
+  if (next !== ratio) renderer.setPixelRatio((ratio = next));
+}
 
 let vrm = null;
 let headBone = null;
@@ -151,9 +165,11 @@ async function showModel(id, url) {
     vrm = v;
     addVrm(vrm);
     setStatus(tracker.running ? "Läuft." : name + " ist bereit. Jetzt starten.", true);
+    tellReady("3d");
   } catch (err) {
     if (id === currentModel) {
       setStatus(name + " lässt sich nicht laden. Bitte im Dashboard ein anderes Modell wählen.");
+      tellReady("3d");
     }
   }
 }
@@ -267,7 +283,7 @@ function maybeDrawDebug(ts) {
   const deg = 57.2958;
   const v = tracker.values;
   debugEl.textContent =
-    `FPS ${tracker.fps} | Gesicht: ${tracker.faceSeen ? "ja" : "nein"} | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : "aus"}\n` +
+    `Bilder ${drawn.rate}/s | Gesicht: ${tracker.faceSeen ? "ja" : "nein"} (${tracker.faceInfo}) | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : "aus"}\n` +
     `yaw ${(v.yaw.v * deg).toFixed(1)}° pitch ${(v.pitch.v * deg).toFixed(1)}° roll ${(v.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${v.jaw.v.toFixed(2)} smile ${v.smile.v.toFixed(2)} blink L${v.blinkL.v.toFixed(2)} R${v.blinkR.v.toFixed(2)}\n` +
     `Blick ${v.gazeX.v.toFixed(2)}/${v.gazeY.v.toFixed(2)}\n` +
@@ -293,6 +309,9 @@ const tracker = (OBS ? createRemote : createTracker)({
   values: faceValues(),
   hands: handTracker.hands,
   onUpdate: (ts) => {
+    if (obsOpen) share(tracker, handTracker.hands, ts); // läuft immer, auch wenn dieses Fenster seltener zeichnet
+    if (!due(ts, power.draw)) return;
+    drawn.hit(ts);
     const dt = Math.min((ts - lastTs) / 1000 || 0, 0.1);
     lastTs = ts;
     updateIdleBlink(ts);
@@ -300,7 +319,7 @@ const tracker = (OBS ? createRemote : createTracker)({
     const full = settings.view === "full";
     fullView += ((full ? 1 : 0) - fullView) * (1 - Math.exp(-dt * 5));
     const armPose = motion?.update(dt, full, walkLimits);
-    if (armRig) armRig(handTracker.hands, ts, dt, armPose);
+    if (armRig) armRig(react.hands ? handTracker.hands : NO_HANDS, ts, dt, armPose);
     // Mit Händen etwas weiter weg, damit sie ins Bild passen
     handZoom += ((handTracker.enabled ? 1 : 0) - handZoom) * (1 - Math.exp(-dt * 4));
     const y = headY + (0.02 - 0.1 * handZoom) * fit;
@@ -320,7 +339,6 @@ const tracker = (OBS ? createRemote : createTracker)({
     }
     if (vrm) vrm.update(dt);
     if (!document.hidden) renderer.render(scene, camera);
-    if (obsOpen) share(tracker, handTracker.hands, ts);
     maybeDrawDebug(ts);
   },
 });
@@ -337,11 +355,13 @@ const change = connect("3d", tracker, (state) => {
     if (!OBS) resumeCamera(startBtn); // erst jetzt ist klar, ob Kamera oder Mikrofon gefragt sind
   }
   obsOpen = !OBS && state.obs > 0;
-  mood.set(state.mood);
+  usePower(settings.power);
+  if (OBS) setReact((react = settings.react_3d));
+  mood.set(react.moods ? state.mood : "neutral");
   place.set(settings.place_3d);
   applyBackground(settings.background, tracker.running);
   showModel(settings.model, state.modelUrl);
-  if (OBS) handTracker.enabled = settings.hands;
+  if (OBS) handTracker.enabled = settings.hands && react.hands;
   else if (settings.hands !== handTracker.enabled) {
     handTracker.toggle().catch(() => {
       setStatus("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten.");
@@ -397,11 +417,11 @@ window.addEventListener("blur", () => {
 
 // Aus Dashboard, Tasten, Stream Deck und diesem Fenster
 onCommand((c) => {
-  if (c.mood) mood.set(c.mood);
+  if (c.mood && react.moods) mood.set(c.mood);
   if (c.calibrate && !OBS) calibrate();
-  if (c.emote) motion?.play(c.emote);
+  if (c.emote && react.emotes) motion?.play(c.emote);
   if (c.center) motion?.reset();
-  if (c.move && freshMove(c)) motion?.move(spot?.mirror ? -c.move[0] : c.move[0], c.move[1], c.run);
+  if (c.move && freshMove(c) && react.emotes) motion?.move(spot?.mirror ? -c.move[0] : c.move[0], c.move[1], c.run);
 });
 
 function calibrate() {
