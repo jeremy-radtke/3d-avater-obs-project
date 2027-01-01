@@ -5,7 +5,7 @@ import { power, createGate } from "./power.js";
 const MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 const FACE_WIDTH_M = 0.15; // angenommene Gesichtsbreite, rechnet Bild in Meter um
-export const HOLD_MS = 300; // so lange bleibt eine verlorene Hand stehen
+export { HOLD_MS } from "./arms2d.js";
 
 // Handerkennung, gemeinsam für 2D und 3D
 // hands.left / hands.right = Seite auf dem Bildschirm (Spiegelbild)

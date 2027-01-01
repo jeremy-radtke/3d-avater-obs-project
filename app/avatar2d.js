@@ -85,7 +85,7 @@ const tracker = (OBS ? createRemote : createTracker)({
       zzz.show(sleepImage.used ? 0 : sleep.level);
     }
     // Gezeichnete Figuren haben eigene Arme im Bild, dort nur die Hände zeigen
-    drawArms(react.hands && !sleep.on ? handTracker.hands : NO_HANDS, ts, dt, !figure.active);
+    drawArms(react.hands && !sleep.on ? handTracker.hands : NO_HANDS, ts, dt, !figure.active, settings.hand_looks?.[settings.figure]);
     lastTs = ts;
   },
 });
