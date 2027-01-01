@@ -1005,36 +1005,76 @@ async function loadFigures() {
 
 // Bilder für Stimmungen: jedes wird beim Auswählen sofort gespeichert
 let moodTarget = null;
-function openMoods(id) {
+const STATE_ENDS = ["", "_mouth", "_blink", "_both"];
+const slotOf = (m, end) => (m === "neutral" ? end.slice(1) || "normal" : "mood_" + m + end);
+function openMoods(id, hint = "") {
   const f = figures.find((x) => x.id === id);
   if (!f) return;
-  const row = ([m, name]) => {
+  const names = f.names || {};
+  const filled = (m) => STATE_ENDS.some((end) => f.images[slotOf(m, end)]);
+  const row = ([m, label]) => {
     const li = document.createElement("li");
+    const head = document.createElement("div");
+    head.className = "state";
     const b = document.createElement("b");
-    b.textContent = name;
-    li.append(b, ...[["mood_" + m, "Mund zu"], [`mood_${m}_mouth`, "Mund offen"]].map(([slot, label]) => {
+    b.textContent = label;
+    head.append(b);
+    if (filled(m)) {
+      const input = Object.assign(document.createElement("input"), { value: names[m] || "", placeholder: "Eigener Name", maxLength: 40 });
+      input.setAttribute("aria-label", `${label}: eigener Name`);
+      input.onchange = () => stateRequest(id, { mood: m, name: input.value });
+      const select = document.createElement("select");
+      select.dataset.state = m;
+      select.setAttribute("aria-label", `${label}: Bilder einer anderen Stimmung zuordnen`);
+      select.append(...MOODS.map(([other, text]) => {
+        const o = new Option(other === m ? "Verschieben nach …" : text + (filled(other) ? " (tauschen)" : ""), other);
+        // Neutral darf nie leer werden, dafür braucht der andere Zustand ein Bild mit geschlossenem Mund
+        o.disabled = (m === "neutral" && other !== m && !f.images[slotOf(other, "")]) || (other === "neutral" && !f.images[slotOf(m, "")]);
+        return o;
+      }));
+      select.value = m;
+      select.onchange = async () => {
+        const to = select.value;
+        await stateRequest(id, { from: m, to });
+        document.querySelector(`[data-state="${to}"]`)?.focus();
+      };
+      head.append(input, select);
+    }
+    li.append(head, ...[["", "Mund zu"], ["_mouth", "Mund offen"]].map(([end, text]) => {
+      const slot = slotOf(m, end);
       const cell = document.createElement("div");
       const url = f.images[slot];
-      const pick = button(url ? "" : "+", `${name}, ${label}: Bild wählen`, () => {
+      const pick = button(url ? "" : "+", `${label}, ${text}: Bild wählen`, () => {
         moodTarget = { id, slot };
         $("moodFile").click();
       });
       pick.classList.add("pic");
       if (url) pick.append(Object.assign(new Image(), { src: url, alt: "" }));
       const small = document.createElement("small");
-      small.textContent = label;
+      small.textContent = text;
       cell.append(pick, small);
-      if (url) cell.append(button("Entfernen", `${name}, ${label} entfernen`, () => moodRequest({ id, slot }, { method: "DELETE" }), true));
+      if (url && m !== "neutral") cell.append(button("Entfernen", `${label}, ${text} entfernen`, () => moodRequest({ id, slot }, { method: "DELETE" }), true));
       return cell;
     }));
     return li;
   };
   $("moodTitle").textContent = `Stimmungen für „${f.title}“`;
-  $("moodList").replaceChildren(...MOODS.slice(1).map(row));
+  $("moodList").replaceChildren(...MOODS.map(row));
   if (!$("moodDialog").open) {
     say("moodError", "", true);
+    say("moodHint", hint);
     $("moodDialog").showModal();
   }
+}
+async function stateRequest(id, data) {
+  try {
+    await post("/api/figures/states", { id, ...data });
+    say("moodError", "", true);
+  } catch (err) {
+    say("moodError", "Hat nicht geklappt: " + err.message, true);
+  }
+  await loadFigures();
+  openMoods(id);
 }
 async function moodRequest(target, options) {
   try {
@@ -1078,6 +1118,7 @@ async function importFigure(file) {
   let id = null;
   try {
     let states = {};
+    let guessed = false;
     if (/\.save$/i.test(file.name)) {
       const data = parseSave(await file.text());
       const rig = await createRig(data);
@@ -1087,13 +1128,14 @@ async function importFigure(file) {
       await request("/api/figures?" + new URLSearchParams({ id, slot: "rig" }), { method: "POST", headers, body: JSON.stringify(data) });
     } else {
       const body = (await isVeado(file)) ? JSON.stringify({ states: await readVeado(await file.arrayBuffer()) }) : file;
-      ({ id, moods: states } = await request("/api/figures/import?" + new URLSearchParams({ name }), { method: "POST", headers, body }));
+      ({ id, moods: states, guessed } = await request("/api/figures/import?" + new URLSearchParams({ name }), { method: "POST", headers, body }));
     }
     await loadFigures();
     await change({ figure: id });
     // Zeigen, welcher Zustand auf welcher Stimmung gelandet ist
     const extra = MOODS.slice(1).filter(([m]) => m in states).map(([m, label]) => `„${states[m]}“ ist ${label}${settings.keys["mood:" + m] ? ` (${settings.keys["mood:" + m]})` : ""}`);
     say("figureMessage", `„${name}“ ist da und ausgewählt.` + (extra.length ? ` Zustände: ${extra.join(", ")}.` : "") + " Jetzt oben „2D-Avatar öffnen“.");
+    if (guessed) openMoods(id, "Die Datei verrät nicht, welcher Zustand welche Stimmung ist. Ordne sie hier kurz zu.");
   } catch (err) {
     if (id) await request("/api/figures?id=" + encodeURIComponent(id), { method: "DELETE", headers }).catch(() => {});
     say("figureMessage", "Import hat nicht geklappt: " + err.message, true);

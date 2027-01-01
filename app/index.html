@@ -402,7 +402,8 @@
 
   <dialog id="moodDialog" aria-labelledby="moodTitle">
     <h2 id="moodTitle">Bilder für Stimmungen</h2>
-    <p class="note">PNG oder WebP, so groß wie das normale Bild. „Mund offen“ ist optional, ohne eigenes Bild bleibt die normale Figur.</p>
+    <p id="moodHint" class="message"></p>
+    <p class="note">Passt ein Bild nicht zur Stimmung, verschieb es. Ist der Platz belegt, tauschen die beiden. Neue Bilder als PNG oder WebP, so groß wie das normale.</p>
     <p id="moodError" class="message bad" role="alert"></p>
     <ul id="moodList" class="mood-list"></ul>
     <input type="file" id="moodFile" accept="image/png,image/webp" hidden />

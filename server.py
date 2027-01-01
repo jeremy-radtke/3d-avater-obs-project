@@ -42,6 +42,8 @@ OWN = ("keys", "global_keys", "modifier", "calibration", "cam_device", "mic_devi
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
 SLOTS = ("normal", "mouth", "blink", "both", "rig",  # rig: bewegte Ebenen aus PNGTuber Plus
          *(f"mood_{m}{end}" for m in MOODS[1:] for end in ("", "_mouth", "_blink", "_both")))
+STATE_ENDS = ("", "_mouth", "_blink", "_both")  # ein Zustand sind bis zu vier Bilder
+MAX_STATE_NAME = 40
 SETTINGS = DATA / "settings.json"
 PROFILES = DATA / "profile.json"
 
@@ -80,6 +82,7 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
 RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2)}
 
 lock = threading.RLock()
+figure_lock = threading.RLock()
 update_lock = threading.Lock()
 log_lines = deque(maxlen=200)
 windows = {}  # offene Avatar-Fenster
@@ -522,7 +525,90 @@ def figure_dir(figure_id):
     if kind != "user" or not name or name != Path(name).name or "\\" in name or name.startswith("."):
         return None
     path = FIGURES / name
-    return path if (path / "normal").is_file() else None
+    with figure_lock:  # während eines Tauschs fehlt „normal“ kurz
+        return path if (path / "normal").is_file() else None
+
+
+def state_file(mood_name, end):
+    return (end[1:] or "normal") if mood_name == "neutral" else f"mood_{mood_name}{end}"
+
+
+def state_names(path):
+    """Eigene Namen der Zustände. Fehlt die Datei oder ist sie kaputt, gibt es einfach keine."""
+    try:
+        data = json.loads((path / "namen.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {m: n.strip()[:MAX_STATE_NAME] for m, n in data.items() if m in MOODS and isinstance(n, str) and n.strip()}
+
+
+def write_state_names(path, names):
+    tmp = path / "namen.json.tmp"
+    tmp.write_text(json.dumps({m: n for m, n in names.items() if n}, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path / "namen.json")
+
+
+def clear_swap(path):
+    for name in ("tausch", "tausch-paar", "tausch.tmp", "namen.json.tmp"):
+        (path / name).unlink(missing_ok=True)
+
+
+def swap_states(path, a, b):
+    """Alle Bilder und Namen zweier Zustände tauschen. Klappt ein Schritt nicht, kommt der alte Stand zurück.
+
+    Erst wandert alles auf Zwischennamen, dann an den neuen Platz. Geht der Rechner mittendrin aus,
+    räumt finish_swaps beim nächsten Start auf: Die Datei „tausch“ sagt, ob vor oder zurück.
+    """
+    pairs = [(state_file(x, e), f"tausch-{x}{e}", state_file(y, e)) for x, y in ((a, b), (b, a)) for e in STATE_ENDS]
+    pairs = [p for p in pairs if (path / p[0]).is_file()]
+    names = state_names(path)
+    names.update({a: names.get(b), b: names.get(a)})
+    done = []
+
+    def move(old, new):
+        os.replace(path / old, path / new)
+        done.append((old, new))
+
+    with figure_lock:
+        try:
+            (path / "tausch-paar").write_text(json.dumps([a, b, names]), encoding="utf-8")
+            (path / "tausch").write_text("zurück", encoding="utf-8")
+            for old, temp, _new in pairs:
+                move(old, temp)
+            (path / "tausch.tmp").write_text("vor", encoding="utf-8")
+            os.replace(path / "tausch.tmp", path / "tausch")
+            for _old, temp, new in pairs:
+                move(temp, new)
+                os.utime(path / new)  # neue Adresse, sonst zeigt der Browser das alte Bild
+            write_state_names(path, names)
+        except OSError:
+            for old, new in reversed(done):
+                os.replace(path / new, path / old)
+            clear_swap(path)
+            raise
+        clear_swap(path)
+
+
+def finish_swaps():
+    """Abgebrochene Tausche nach einem Absturz zu Ende bringen oder zurücknehmen."""
+    for mark in FIGURES.glob("*/tausch") if FIGURES.is_dir() else []:
+        path = mark.parent
+        try:
+            forward = mark.read_text(encoding="utf-8") == "vor"
+            files = {f"tausch-{m}{e}": (m, e) for m in MOODS for e in STATE_ENDS}
+            waiting = [(t, m, e) for t, (m, e) in files.items() if (path / t).is_file()]
+            a, b, names = json.loads((path / "tausch-paar").read_text(encoding="utf-8"))
+            other = {a: b, b: a}
+            for t, m, e in waiting:
+                os.replace(path / t, path / state_file(other[m] if forward else m, e))
+            if forward:
+                write_state_names(path, names)
+            clear_swap(path)
+            log(f"2D-Figur repariert: {path.name}")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log(f"2D-Figur {path.name} ließ sich nicht reparieren: {e}")
 
 
 def image_type(head):
@@ -594,16 +680,17 @@ def figure_images(figure_id):
     path = figure_dir(figure_id)
     if not path:
         return {}
-    return {
-        slot: f"/api/figure-image?id={quote(figure_id, safe='')}&slot={slot}&v={(path / slot).stat().st_mtime_ns}"
-        for slot in SLOTS if (path / slot).is_file()
-    }
+    with figure_lock:
+        return {
+            slot: f"/api/figure-image?id={quote(figure_id, safe='')}&slot={slot}&v={(path / slot).stat().st_mtime_ns}"
+            for slot in SLOTS if (path / slot).is_file()
+        }
 
 
 def list_figures():
     dirs = sorted(FIGURES.iterdir()) if FIGURES.is_dir() else []
     ids = [f"user/{d.name}" for d in dirs if figure_dir(f"user/{d.name}")]
-    return [{"id": i, "title": i.split("/", 1)[1], "images": figure_images(i)} for i in ids]
+    return [{"id": i, "title": i.split("/", 1)[1], "images": figure_images(i), "names": state_names(FIGURES / i.split("/", 1)[1])} for i in ids]
 
 
 # ---------- Updates ----------
@@ -924,6 +1011,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/model-thumb": self.save_thumb,
             "/api/figures": self.upload_figure,
             "/api/figures/import": self.import_veadomini,
+            "/api/figures/states": self.post_states,
             "/api/update": self.post_update,
             "/api/command": self.post_command,
             "/api/track": self.post_track,
@@ -1159,7 +1247,34 @@ class Handler(SimpleHTTPRequestHandler):
                 for slot, image in images.items():
                     target = slot if m == "neutral" else f"mood_{m}" + ("" if slot == "normal" else f"_{slot}")
                     (path / target).write_bytes(image)
-        return {"id": f"user/{path.name}", "moods": {m: name for m, (name, _images) in moods.items()}}
+            write_state_names(path, {m: name[:MAX_STATE_NAME] for m, (name, _images) in moods.items()})
+        # Sagt ein Name nichts über die Stimmung, soll man die Zustände selbst zuordnen
+        guessed = any(m != "neutral" and not set(re.findall(r"[^\W\d_]+", name.lower())) & set(MOOD_WORDS[m].split())
+                      for m, (name, _images) in moods.items())
+        return {"id": f"user/{path.name}", "moods": {m: name for m, (name, _images) in moods.items()}, "guessed": guessed}
+
+    def post_states(self):
+        """{id, from, to} tauscht zwei Zustände, {id, mood, name} benennt einen um."""
+        data = self.body_json()
+        with lock:
+            path = figure_dir(str(data.get("id")))
+            if not path or (path / "rig").is_file():
+                raise UserError("Diese Figur hat keine Zustände.")
+            if "name" in data:
+                m, name = data.get("mood"), data["name"]
+                if m not in MOODS or not isinstance(name, str):
+                    raise UserError("Ungültige Anfrage.")
+                write_state_names(path, {**state_names(path), m: " ".join(name.split())[:MAX_STATE_NAME]})
+                return
+            a, b = data.get("from"), data.get("to")
+            if a not in MOODS or b not in MOODS or a == b:
+                raise UserError("Ungültige Anfrage.")
+            if not any((path / state_file(a, e)).is_file() for e in STATE_ENDS):
+                raise UserError("Dieser Zustand hat keine Bilder.")
+            if "neutral" in (a, b) and not (path / state_file(b if a == "neutral" else a, "")).is_file():
+                raise UserError("Neutral braucht ein Bild mit geschlossenem Mund. Füg das erst hinzu.")
+            swap_states(path, a, b)
+        broadcast({"sync": True})
 
     def delete_figure(self, figure_id):
         path = figure_dir(figure_id)
@@ -1176,6 +1291,10 @@ class Handler(SimpleHTTPRequestHandler):
             raise UserError("Dieses Bild gibt es nicht.")
         for s in {slot, slot + "_blink", slot + "_both"} & set(SLOTS) if not slot.endswith("_mouth") else {slot, slot[:-6] + "_both"}:
             (path / s).unlink(missing_ok=True)
+        names = state_names(path)
+        empty = [m for m in names if not any((path / state_file(m, e)).is_file() for e in STATE_ENDS)]
+        if empty:
+            write_state_names(path, {m: n for m, n in names.items() if m not in empty})
 
     def delete_model(self, model_id):
         path = model_path(model_id)
@@ -1372,6 +1491,7 @@ def serve():
 
     threading.Thread(target=run, daemon=True).start()
     previous = previous_version()
+    finish_swaps()
     threading.Thread(target=check_update, daemon=True).start()
     start_hotkeys()
     if as_app:
