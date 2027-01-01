@@ -41,6 +41,7 @@ export function createFigure(box, svg) {
 
   const api = {
     active: false,
+    pose: { transform: "", origin: "50% 95%" }, // dieselbe Bewegung bekommen die Gegenstände
     ready: Promise.resolve(),
 
     show(id, images) {
@@ -127,13 +128,19 @@ export function createFigure(box, svg) {
 
       // Kopf folgen, auf Wunsch nur beim Reden
       const gate = m.talk_only ? energy : 1;
-      const x = v.yaw.v * 14 * m.follow_x * gate + swing * 1.2;
+      // Zittern und Schweben gibt es nur für einzelne Zustände, sie laufen auch ohne Reden
+      const t = ts / 1000;
+      const shake = m.shake || 0;
+      const shakeX = (Math.sin(t * 47) + Math.sin(t * 71)) * 0.8 * shake;
+      const shakeY = (Math.sin(t * 53) + Math.cos(t * 83)) * 0.6 * shake;
+      const float = (Math.sin(t * 1.7) - 1) * 3 * (m.float || 0);
+      const x = v.yaw.v * 14 * m.follow_x * gate + swing * 1.2 + shakeX;
       const pose = own ? 0 : 1;
-      const y = v.pitch.v * 12 * m.follow_y * gate - hop * 4 + mood.pitch * 25 * pose;
+      const y = v.pitch.v * 12 * m.follow_y * gate - hop * 4 + mood.pitch * 25 * pose + shakeY + float;
       const turn = v.roll.v * 30 * m.tilt * gate + swing * 3.5 + mood.roll * 50 * pose;
       const squash = (1 - hop) * energy * m.bounce * (rig ? 0 : 0.025) + breath * -0.022;
-      box.style.transformOrigin = "50% 95%";
-      box.style.transform = `translate(${x}%, ${y}%) rotate(${turn}deg) scale(${1 + squash}, ${1 - squash})`;
+      box.style.transformOrigin = api.pose.origin;
+      box.style.transform = api.pose.transform = `translate(${x}%, ${y}%) rotate(${turn}deg) scale(${1 + squash}, ${1 - squash})`;
     },
   };
   return api;

@@ -30,21 +30,24 @@ DATA = ROOT / "data"  # eigene Modelle und Einstellungen, bleibt bei Updates erh
 USER_MODELS = DATA / "models"
 FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
 SLEEP = DATA / "afk"  # Schlafbilder für 3D-Modelle und den Comic-Kopf, bei eigenen Figuren liegt es im Figurordner
+ITEMS = DATA / "gegenstaende"  # Hüte, Brillen, Tassen: PNG, WebP oder GLB
 THUMBS = DATA / "thumbs"  # Vorschaubilder, die im Browser aus den Modellen gerendert wurden
 MOODS = ("neutral", "happy", "angry", "sad", "relaxed", "surprised", "tired", "wink", "skeptical", "shocked")
+EXTRA = tuple(f"x{n}" for n in range(1, 21))  # weitere Zustände eigener 2D-Figuren, ohne feste Bedeutung
+STATES = MOODS + EXTRA
 FACE_MOODS = ("happy", "angry", "sad", "surprised")  # erkennt app/emotion.js am Gesicht
 EMOTES = ("wave", "cheer", "dance", "bow", "jump")
-ACTIONS = [f"mood:{m}" for m in MOODS] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
+ACTIONS = [f"mood:{m}" for m in STATES] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk", "mute"] + [f"item:{n}" for n in range(1, 11)] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
 REACT = ("mouth", "head", "hands", "moods", "emotes")  # worauf ein Avatar in OBS reagiert
 # Ohne weitere Tasten, damit es nichts mit Buchstaben und Textfeldern zu tun bekommt
 KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
 DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
-                **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9", "afk": "8"}
+                **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9", "afk": "8", "mute": "7"}
 # Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
 OWN = ("afk_over", "keys", "global_keys", "modifier", "calibration", "neutral_face", "cam_device", "mic_device", "power")
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
 SLOTS = ("normal", "mouth", "blink", "both", "rig", "afk",  # rig: bewegte Ebenen aus PNGTuber Plus
-         *(f"mood_{m}{end}" for m in MOODS[1:] for end in ("", "_mouth", "_blink", "_both")))
+         *(f"mood_{m}{end}" for m in STATES[1:] for end in ("", "_mouth", "_blink", "_both")))
 STATE_ENDS = ("", "_mouth", "_blink", "_both")  # ein Zustand sind bis zu vier Bilder
 MAX_STATE_NAME = 40
 SETTINGS = DATA / "settings.json"
@@ -66,6 +69,7 @@ MANAGED = ["app", "server.py", "start.command", "start.bat", "install.sh", "READ
 
 PORTS = [int(os.environ["AVATAR_PORT"])] if os.environ.get("AVATAR_PORT") else range(8420, 8430)
 MAX_MODEL = 300 * 1024 * 1024
+MAX_ITEM = 50 * 1024 * 1024
 MAX_IMAGE = 20 * 1024 * 1024
 MAX_RIG = 100 * 1024 * 1024
 MAX_FRAMES = 300  # pro Animation, app/veado.js hat dieselben Grenzen
@@ -88,6 +92,8 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "afk_auto": False, "afk_after": 30.0,
             # Avatare, bei denen das Schlafbild über dem Avatar liegt statt ihn zu ersetzen
             "afk_over": [],
+            # Gegenstände, jeder gehört zu einem Avatar. n ist die Nummer für Taste und Stream Deck.
+            "items": [],
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
             "calibration": [0.0, 0.0, 0.0, 0.0, 0.0],
             # Stimmung am Gesicht erkennen, und die Ruhemiene dazu (Reihenfolge wie in app/emotion.js)
@@ -111,6 +117,7 @@ update_info = {"latest": None, "error": None, "notes": []}
 listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
 mood = "neutral"  # von Hand gewählt, hat Vorrang
 face_mood = "neutral"  # am Gesicht erkannt
+muted = False  # Mund bleibt zu, auch wenn du redest
 afk = None  # "auto" oder "manual", solange der Avatar schläft
 previous = None  # Version vor dem letzten Update
 obs_view = None  # Bildgröße der zuletzt gesehenen OBS-Quelle
@@ -177,6 +184,7 @@ def clean_settings(s):
         out["calibration"] = [round(float(x), 4) for x in cal]
     if isinstance(s.get("afk_over"), list):
         out["afk_over"] = [i for i in s["afk_over"] if isinstance(i, str) and len(i) < 250][:200]
+    out["items"] = clean_items(s.get("items"))
     face = s.get("neutral_face")
     if isinstance(face, list) and len(face) == 11 and all(isinstance(x, (int, float)) and 0 <= x <= 1 for x in face):
         out["neutral_face"] = [round(float(x), 3) for x in face]
@@ -200,6 +208,74 @@ def clean_settings(s):
             out[key] = value
         elif value == value:  # kein NaN
             out[key] = float(low if value < low else high)
+    return out
+
+
+def item_path(file):
+    kind, _, name = file.partition("/")
+    if not name or name != Path(name).name or "\\" in name or name.startswith("."):
+        return None
+    path = {"builtin": APP / "items", "user": ITEMS}.get(kind, DATA / "nicht-da") / name
+    return path if path.is_file() else None
+
+
+ITEM_RANGES = {"x": (-6, 6, 0), "y": (-6, 6, 0), "z": (-6, 6, 0), "size": (0.05, 6, 0.5), "rx": (-180, 180, 0), "ry": (-180, 180, 0), "rz": (-180, 180, 0)}
+
+
+def clean_items(given):
+    out, used = [], set()
+    for i in given[:200] if isinstance(given, list) else []:
+        if not isinstance(i, dict) or not isinstance(i.get("file"), str) or not isinstance(i.get("avatar"), str):
+            continue
+        n, avatar = i.get("n"), i["avatar"]
+        is_3d = bool(model_path(avatar))
+        if n not in range(1, 11) or isinstance(n, bool) or (avatar, n) in used or not item_path(i["file"]):
+            continue
+        if not is_3d and (i["file"].lower().endswith(".glb") or not (avatar == DEFAULTS["figure"] or figure_dir(avatar))):
+            continue
+        used.add((avatar, n))
+        item = {"n": int(n), "file": i["file"], "avatar": avatar, "name": str(i.get("name") or "")[:40]}
+        item["anchor"] = i.get("anchor") if i.get("anchor") in ("head", "chest", "left", "right") else "head"
+        for key, (low, high, normal) in ITEM_RANGES.items():
+            v = i.get(key, normal)
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+            item[key] = round(min(high, max(low, float(v))), 3) if ok else normal
+        item.update(on=i.get("on") is not False, follow=i.get("follow") is not False, behind=i.get("behind") is True, front=i.get("front") is True)
+        out.append(item)
+    return out
+
+
+def toggle_item(n):
+    """Schaltet Gegenstand n der gerade gewählten Avatare um."""
+    with lock:
+        mine = [i for i in settings["items"] if i["n"] == n and i["avatar"] in (settings["model"], settings["figure"])]
+        if not mine:
+            raise UserError(f"Gegenstand {n} gibt es bei diesem Avatar nicht.")
+        on = not any(i["on"] for i in mine)
+        write_settings({"items": [{**i, "on": on} if i in mine else i for i in settings["items"]]})
+    broadcast({"sync": True})
+
+
+def check_glb(path):
+    """Nur GLB-Dateien annehmen, die der Browser ohne Zusatzteile anzeigen kann."""
+    try:
+        doc, _ = read_glb(path)
+    except UserError:
+        raise UserError("Das ist keine gültige GLB-Datei.")
+    if not doc.get("meshes"):
+        raise UserError("In der Datei ist kein 3D-Modell.")
+    if {"KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_texture_basisu"} & set(doc.get("extensionsRequired", [])):
+        raise UserError("Die Datei ist komprimiert. Exportier sie ohne Draco, Meshopt und KTX2.")
+    if any(part.get("uri") and not str(part["uri"]).startswith("data:") for part in [*doc.get("buffers", []), *doc.get("images", [])]):
+        raise UserError("Zu der Datei gehören weitere Dateien. Exportier alles zusammen als eine GLB-Datei.")
+
+
+def list_items():
+    out = []
+    for kind, base in (("builtin", APP / "items"), ("user", ITEMS)):
+        for p in sorted(base.iterdir()) if base.is_dir() else []:
+            if p.suffix.lower() in (".png", ".webp", ".glb", ".svg") and not p.name.startswith("."):
+                out.append({"file": f"{kind}/{p.name}", "title": p.stem.capitalize() if kind == "builtin" else p.stem, "glb": p.suffix.lower() == ".glb", "builtin": kind == "builtin"})
     return out
 
 
@@ -291,7 +367,7 @@ def set_afk(kind):
 
 
 def run_action(action):
-    global mood
+    global mood, muted
     if action not in ACTIONS:
         raise UserError("Diesen Befehl gibt es nicht.")
     kind, _, name = action.partition(":")
@@ -301,8 +377,13 @@ def run_action(action):
         show_mood()
     elif kind == "emote":
         broadcast({"emote": name})
+    elif kind == "mute":
+        muted = not muted
+        broadcast({"muted": muted})
     elif kind == "afk":
         set_afk(None if afk else "manual")
+    elif kind == "item":
+        toggle_item(int(name))
     elif kind == "show":
         write_settings({"show": name})
         broadcast({"sync": True})
@@ -624,7 +705,7 @@ def state_names(path):
         return {}
     if not isinstance(data, dict):
         return {}
-    return {m: n.strip()[:MAX_STATE_NAME] for m, n in data.items() if m in MOODS and isinstance(n, str) and n.strip()}
+    return {m: n.strip()[:MAX_STATE_NAME] for m, n in data.items() if m in STATES and isinstance(n, str) and n.strip()}
 
 
 def write_state_names(path, names):
@@ -634,12 +715,14 @@ def write_state_names(path, names):
 
 
 def name_fits(mood_name, name):
+    if mood_name in EXTRA:
+        return True
     return bool(set(re.findall(r"[^\W\d_]+", name.lower())) & set(MOOD_WORDS[mood_name].split()))
 
 
 def figure_faces(path):
     """Welcher Zustand zu welcher erkannten Miene gehört, und ob man das noch selbst klären sollte."""
-    there = [m for m in MOODS[1:] if (path / f"mood_{m}").is_file()]
+    there = [m for m in STATES[1:] if (path / f"mood_{m}").is_file()]
     try:
         saved = json.loads((path / "mienen.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -650,6 +733,33 @@ def figure_faces(path):
     # Namen wie „state2“ sagen nichts, und ältere Importe haben gar keine
     unclear = any(m in names and not name_fits(m, names[m]) for m in there) or not (path / "namen.json").is_file()
     return {m: m if m in there else None for m in FACE_MOODS}, bool(there) and unclear
+
+
+MOVES = {"bounce": 2, "sway": 2, "shake": 1, "float": 1}  # Höchstwerte
+
+
+def figure_moves(path):
+    """Eigene Bewegung einzelner Zustände: hüpfen, schwingen, zittern, schweben."""
+    try:
+        saved = json.loads((path / "bewegung.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {m: clean_moves(v) for m, v in saved.items() if m in STATES and isinstance(v, dict)} if isinstance(saved, dict) else {}
+
+
+def clean_moves(given):
+    out = {}
+    for name, high in MOVES.items():
+        value = given.get(name, 0)
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+        out[name] = round(min(high, max(0, float(value))), 2) if ok else 0.0
+    return out
+
+
+def write_moves(path, moves):
+    tmp = path / "bewegung.json.tmp"
+    tmp.write_text(json.dumps(moves), encoding="utf-8")
+    os.replace(tmp, path / "bewegung.json")
 
 
 def write_faces(path, faces):
@@ -689,7 +799,7 @@ def swap_states(path, a, b):
     pairs = [p for p in pairs if (path / p[0]).is_file()]
     names = state_names(path)
     names.update({a: names.get(b), b: names.get(a)})
-    faces = figure_faces(path)[0]
+    faces, moves = figure_faces(path)[0], figure_moves(path)
     done = []
 
     def move(old, new):
@@ -711,6 +821,8 @@ def swap_states(path, a, b):
             if (path / "mienen.json").is_file():
                 other = {a: b, b: a}
                 write_faces(path, {m: other.get(s, s) for m, s in faces.items()})
+            if moves:
+                write_moves(path, {{a: b, b: a}.get(m, m): v for m, v in moves.items()})
         except OSError:
             for old, new in reversed(done):
                 os.replace(path / new, path / old)
@@ -725,7 +837,7 @@ def finish_swaps():
         path = mark.parent
         try:
             forward = mark.read_text(encoding="utf-8") == "vor"
-            files = {f"tausch-{m}{e}": (m, e) for m in MOODS for e in STATE_ENDS}
+            files = {f"tausch-{m}{e}": (m, e) for m in STATES for e in STATE_ENDS}
             waiting = [(t, m, e) for t, (m, e) in files.items() if (path / t).is_file()]
             a, b, names = json.loads((path / "tausch-paar").read_text(encoding="utf-8"))
             other = {a: b, b: a}
@@ -818,7 +930,7 @@ def states_to_moods(states):
         first = states[0]
         out = {"neutral": first, **{m: s for m, s in out.items() if s is not first}}
         rest = [s for s in rest if s is not first]
-    for m in MOODS:
+    for m in STATES:
         if rest and m not in out:
             out[m] = rest.pop(0)
     return out
@@ -846,7 +958,7 @@ def read_veadomini(data):
                     found[folder][slot] = body
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error):
         raise UserError("Die Datei ist beschädigt.")
-    states = [(folder.rpartition("/")[2], s) for folder, s in found.items() if "normal" in s][:10]
+    states = [(folder.rpartition("/")[2], s) for folder, s in found.items() if "normal" in s][:len(STATES)]
     if not states:
         raise UserError("In der Datei sind keine passenden PNG-Bilder.")
     return states
@@ -870,7 +982,7 @@ def list_figures():
     for i in ids:
         path = FIGURES / i.split("/", 1)[1]
         faces, ask = figure_faces(path)
-        out.append({"id": i, "title": path.name, "images": figure_images(i), "names": state_names(path), "faces": faces, "ask": ask})
+        out.append({"id": i, "title": path.name, "images": figure_images(i), "names": state_names(path), "faces": faces, "ask": ask, "moves": figure_moves(path)})
     return out
 
 
@@ -1113,6 +1225,15 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_bytes(body, "application/json" if slot == "rig" else image_type(body[:12]) or "application/octet-stream")
             else:
                 self.reply({"error": "Kein Bild."}, 404)
+        elif url.path == "/api/items":
+            self.reply(list_items())
+        elif url.path == "/api/item":
+            path = item_path(query.get("file", ""))
+            if path:
+                body = path.read_bytes()
+                self.send_bytes(body, image_type(body[:12]) or "model/gltf-binary")
+            else:
+                self.reply({"error": "Diesen Gegenstand gibt es nicht mehr."}, 404)
         elif url.path == "/api/afk-image":
             path = sleep_path(query.get("id", ""))
             if path and path.is_file():
@@ -1134,7 +1255,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply({"error": "Nicht erlaubt."}, 403)
         try:
             run_action(path.strip("/").replace("/", ":"))
-            self.reply({"ok": True, "mood": shown_mood(), "afk": afk})
+            self.reply({"ok": True, "mood": shown_mood(), "afk": afk, "muted": muted})
         except UserError as e:
             self.reply({"error": str(e)}, 404)
 
@@ -1143,7 +1264,8 @@ class Handler(SimpleHTTPRequestHandler):
         global last_contact
         keys_only = query.get("keys") == "1"
         scene = query.get("obs") == "scene"
-        me = Listener(query.get("obs") in ("1", "part"), "scene" if scene else query.get("kind"))
+        # Die Vorschau im Dashboard zählt nicht als OBS und bekommt keine Bewegungen
+        me = Listener(query.get("obs") in ("1", "part"), "scene" if scene else None if query.get("obs") == "preview" else query.get("kind"))
         # Die Teile der gemeinsamen Quelle kommen und gehen beim Umschalten, das gehört nicht ins Protokoll
         source = scene or query.get("obs") == "1"
         self.close_connection = True
@@ -1172,7 +1294,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def body_json(self):
         size = int(self.headers.get("Content-Length") or 0)
-        if size > 10000:
+        if size > 100000:
             self.close_connection = True
             raise UserError("Anfrage zu groß.")
         data = json.loads(self.rfile.read(size) or b"{}")
@@ -1201,6 +1323,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/models": lambda: self.upload(parse_qs(url.query).get("name", ["modell.vrm"])[0]),
             "/api/model-thumb": self.save_thumb,
             "/api/figures": self.upload_figure,
+            "/api/items": lambda: self.upload_item(parse_qs(url.query).get("name", ["Gegenstand"])[0]),
             "/api/afk-image": lambda: self.upload_sleep(parse_qs(url.query).get("id", [""])[0]),
             "/api/figures/import": self.import_veadomini,
             "/api/figures/states": self.post_states,
@@ -1223,7 +1346,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_DELETE(self):
         url = urlsplit(self.path)
         target = parse_qs(url.query).get("id", [""])[0]
-        action = {"/api/figures": self.delete_figure, "/api/profiles": self.delete_profile, "/api/afk-image": self.delete_sleep}.get(url.path, self.delete_model)
+        action = {"/api/figures": self.delete_figure, "/api/profiles": self.delete_profile, "/api/afk-image": self.delete_sleep, "/api/items": self.delete_item}.get(url.path, self.delete_model)
         slot = parse_qs(url.query).get("slot", [None])[0]
         if slot is not None and url.path == "/api/figures":
             return self.handle_write(lambda: self.delete_figure_image(target, slot))
@@ -1265,7 +1388,7 @@ class Handler(SimpleHTTPRequestHandler):
                 set_afk("auto")
         else:
             run_action(str(data.get("do")))
-        return {"mood": shown_mood(), "moodByHand": mood != "neutral", "afk": afk}
+        return {"muted": muted, "mood": shown_mood(), "moodByHand": mood != "neutral", "afk": afk}
 
     def post_track(self):
         size = int(self.headers.get("Content-Length") or 0)
@@ -1316,7 +1439,10 @@ class Handler(SimpleHTTPRequestHandler):
             missing.append("das 3D-Modell")
         if profile.get("figure") != DEFAULTS["figure"] and not figure_dir(str(profile.get("figure"))):
             missing.append("die 2D-Figur")
-        write_settings({k: v for k, v in {**DEFAULTS, **profile}.items() if k not in OWN})
+        if any(isinstance(i, dict) and not item_path(str(i.get("file"))) for i in profile.get("items") or []):
+            missing.append("ein Gegenstand")
+        # Ältere Profile kennen noch keine Gegenstände, dann bleiben die jetzigen
+        write_settings({k: v for k, v in {**DEFAULTS, "items": settings["items"], **profile}.items() if k not in OWN})
         broadcast({"sync": True})
         log(f"Profil geladen: {name}")
         return {**state(), "missing": missing}
@@ -1419,6 +1545,43 @@ class Handler(SimpleHTTPRequestHandler):
         broadcast({"sync": True})
         return {"id": f"user/{path.name}"}
 
+    def upload_item(self, name):
+        self.close_connection = True
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= MAX_ITEM:
+            raise UserError("Die Datei ist leer oder größer als 50 MB.")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise UserError("Übertragung abgebrochen.")
+        end = {"image/png": ".png", "image/webp": ".webp"}.get(image_type(body[:12])) or (".glb" if body[:4] == b"glTF" else None)
+        if not end:
+            raise UserError("Bitte PNG, WebP oder GLB nehmen.")
+        ITEMS.mkdir(parents=True, exist_ok=True)
+        tmp = ITEMS / f".upload-{threading.get_ident()}"
+        try:
+            tmp.write_bytes(body)
+            if end == ".glb":
+                check_glb(tmp)
+            with lock:
+                base = Path(safe_name(re.sub(r"\.(png|webp|glb)$", "", name, flags=re.I))).stem
+                target, n = ITEMS / (base + end), 2
+                while target.exists():
+                    target, n = ITEMS / f"{base} {n}{end}", n + 1
+                os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
+        log(f"Gegenstand hinzugefügt: {target.name}")
+        return {"file": f"user/{target.name}"}
+
+    def delete_item(self, file):
+        path = item_path(file)
+        if not path or not file.startswith("user/"):
+            raise UserError("Diesen Gegenstand gibt es nicht mehr.")
+        path.unlink()
+        write_settings({})  # nimmt ihn auch allen Avataren ab
+        broadcast({"sync": True})
+        log(f"Gegenstand entfernt: {path.name}")
+
     def upload_sleep(self, avatar_id):
         self.close_connection = True
         path = sleep_path(avatar_id)
@@ -1469,7 +1632,7 @@ class Handler(SimpleHTTPRequestHandler):
             raise UserError("Übertragung abgebrochen.")
         if body.startswith(b"{"):  # schon im Browser ausgepackt (.veado)
             states = []
-            for s in json.loads(body)["states"][:10]:
+            for s in json.loads(body)["states"][:len(STATES)]:
                 images = {k: base64.b64decode(v, validate=True) for k, v in s["images"].items() if k in ("normal", "mouth", "blink", "both")}
                 if "normal" not in images or any(image_type(i[:12]) is None or len(i) > MAX_IMAGE for i in images.values()):
                     raise UserError("In der Datei sind keine passenden Bilder.")
@@ -1491,7 +1654,7 @@ class Handler(SimpleHTTPRequestHandler):
         return {"id": f"user/{path.name}", "moods": {m: name for m, (name, _images) in moods.items()}}
 
     def post_states(self):
-        """{id, from, to} tauscht zwei Zustände, {id, mood, name} benennt einen um, {id, faces} ordnet Mienen zu."""
+        """{id, from, to} tauscht zwei Zustände, {id, mood, name} benennt einen um, {id, faces} ordnet Mienen zu, {id, mood, moves} setzt die Bewegung."""
         data = self.body_json()
         with lock:
             path = figure_dir(str(data.get("id")))
@@ -1499,19 +1662,30 @@ class Handler(SimpleHTTPRequestHandler):
                 raise UserError("Diese Figur hat keine Zustände.")
             if "faces" in data:
                 faces = data["faces"]
-                if not isinstance(faces, dict) or set(faces) != set(FACE_MOODS) or any(s is not None and s not in MOODS[1:] for s in faces.values()):
+                if not isinstance(faces, dict) or set(faces) != set(FACE_MOODS) or any(s is not None and s not in STATES[1:] for s in faces.values()):
                     raise UserError("Ungültige Anfrage.")
                 write_faces(path, faces)
                 broadcast({"sync": True})
                 return
+            if "moves" in data:
+                m, given = data.get("mood"), data["moves"]
+                if m not in STATES or not (given is None or isinstance(given, dict)):
+                    raise UserError("Ungültige Anfrage.")
+                moves = figure_moves(path)
+                moves.pop(m, None)
+                if given is not None:
+                    moves[m] = clean_moves(given)
+                write_moves(path, moves)
+                broadcast({"sync": True})
+                return
             if "name" in data:
                 m, name = data.get("mood"), data["name"]
-                if m not in MOODS or not isinstance(name, str):
+                if m not in STATES or not isinstance(name, str):
                     raise UserError("Ungültige Anfrage.")
                 write_state_names(path, {**state_names(path), m: " ".join(name.split())[:MAX_STATE_NAME]})
                 return
             a, b = data.get("from"), data.get("to")
-            if a not in MOODS or b not in MOODS or a == b:
+            if a not in STATES or b not in STATES or a == b:
                 raise UserError("Ungültige Anfrage.")
             if not any((path / state_file(a, e)).is_file() for e in STATE_ENDS):
                 raise UserError("Dieser Zustand hat keine Bilder.")
@@ -1539,6 +1713,10 @@ class Handler(SimpleHTTPRequestHandler):
         empty = [m for m in names if not any((path / state_file(m, e)).is_file() for e in STATE_ENDS)]
         if empty:
             write_state_names(path, {m: n for m, n in names.items() if m not in empty})
+        moves = figure_moves(path)
+        gone = [m for m in moves if not any((path / state_file(m, e)).is_file() for e in STATE_ENDS)]
+        if gone:
+            write_moves(path, {m: v for m, v in moves.items() if m not in gone})
 
     def delete_model(self, model_id):
         path = model_path(model_id)
@@ -1601,10 +1779,11 @@ def state():
             # Kennung bleibt, daran erkennen sich auch ältere Versionen
             "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
+            "figureMoves": figure_moves(figure_dir(settings["figure"])) if figure_dir(settings["figure"]) else {},
             "figureFaces": figure_faces(figure_dir(settings["figure"]))[0] if figure_dir(settings["figure"]) else None,
             "sleep3d": sleep_image(settings["model"]), "sleep2d": sleep_image(settings["figure"]),
             "previous": previous,
-            "mood": shown_mood(), "moodByHand": mood != "neutral", "faceMood": face_mood, "afk": afk, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
+            "mood": shown_mood(), "moodByHand": mood != "neutral", "faceMood": face_mood, "afk": afk, "muted": muted, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
             "obsScene": any(x.kind == "scene" for x in listeners), "obsKinds": sorted({x.kind for x in listeners if x.obs and x.kind in ("2d", "3d")}),
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],

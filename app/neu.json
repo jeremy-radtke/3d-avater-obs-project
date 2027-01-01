@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.16.0",
+    "notes": [
+      "Gegenstände: Hut, Brille, Tasse oder eigene Bilder und GLB-Dateien am Avatar, per Taste ein und aus",
+      "Eigene 2D-Figuren können bis zu 30 Zustände haben statt 10",
+      "Jeder Zustand kann sich anders bewegen: hüpfen, schwingen, zittern oder schweben",
+      "Taste 7 schaltet den Mund stumm, zum Beispiel wenn du nur mit Freunden redest"
+    ]
+  },
+  {
     "version": "1.15.0",
     "notes": [
       "Eigenes Schlafbild für AFK, jetzt auch in 3D: Bild, Animation oder Serie, statt des Avatars oder darüber",

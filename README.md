@@ -28,9 +28,9 @@ Der Mund folgt der Kamera, dem Mikrofon oder beidem. Beim Mikrofon erkennt er au
 
 In OBS kommt der Avatar als Browser-Quelle mit durchsichtigem Hintergrund, `http://127.0.0.1:8420/obs.html`. Ob 2D, 3D oder beide zu sehen sind, wählst du im Dashboard. Die früheren Adressen `3d.html?obs=1` und `2d.html?obs=1` gehen weiter. Die Seite hat keine Kamera, sie zeichnet die Bewegungen aus dem Avatar-Fenster nach. Breite und Höhe der Quelle wie die Szene einstellen, den Platz des Avatars wählst du im Dashboard.
 
-Tasten im Avatar-Fenster: `F1` bis `F10` Stimmungen, `9` kalibrieren, `8` AFK, `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messwerte. Nur in 3D: `F` ganzer Körper, Pfeiltasten laufen, `Shift` rennen, `1` bis `5` Emotes, `0` zur Mitte. Stimmungen und Emotes sind im Dashboard umbelegbar und gehen mit Zusatztaste auch in Spielen. Dafür ist die App ab Version 1.4.0 nötig, ein Update über den Knopf reicht nicht.
+Tasten im Avatar-Fenster: `F1` bis `F10` Stimmungen, `9` kalibrieren, `8` AFK, `7` Mund stumm, `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messwerte. Nur in 3D: `F` ganzer Körper, Pfeiltasten laufen, `Shift` rennen, `1` bis `5` Emotes, `0` zur Mitte. Stimmungen und Emotes sind im Dashboard umbelegbar und gehen mit Zusatztaste auch in Spielen. Dafür ist die App ab Version 1.4.0 nötig, ein Update über den Knopf reicht nicht.
 
-Für Stream Deck und Ähnliches: `http://127.0.0.1:8420/do/mood/happy`, `/do/emote/wave`, `/do/calibrate`, `/do/afk`.
+Für Stream Deck und Ähnliches: `http://127.0.0.1:8420/do/mood/happy`, `/do/emote/wave`, `/do/calibrate`, `/do/afk`, `/do/mute`, `/do/item/1`.
 
 ## Update veröffentlichen
 
@@ -49,6 +49,7 @@ In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
 - `app/mic.js`, `vowels.js`: Mundbewegung über das Mikrofon
 - `app/motion.js`: Laufen und Emotes
 - `app/mood.js`: Stimmungen
+- `app/items2d.js`, `items3d.js`: Gegenstände am Avatar, mitgelieferte in `app/items/`
 - `app/emotion.js`: Stimmung am Gesicht erkennen
 - `app/afk.js`: AFK erkennen und schlafen
 - `app/place.js`: Platz in der OBS-Szene

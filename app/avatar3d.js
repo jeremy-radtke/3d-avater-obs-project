@@ -4,8 +4,9 @@ import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold, faceValues } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArmRig } from "./arms3d.js";
-import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, tellReady, OBS } from "./link.js";
+import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, tellReady, answerDrags, OBS, PREVIEW } from "./link.js";
 import { createRemote, share, setReact } from "./remote.js";
+import { createItems3d } from "./items3d.js";
 import { createMood } from "./mood.js";
 import { createMoodReport } from "./emotion.js";
 import { createWatch, createSleep, createZzz, createSleepImage } from "./afk.js";
@@ -34,6 +35,7 @@ const NO_HANDS = { left: null, right: null };
 let react = ALL; // einschränken geht nur auf der OBS-Seite
 const zoom = () => (OBS ? 1 : settings.zoom);
 let settings = { background: "dark", hands: false, zoom: 1, view: "portrait" };
+const items = createItems3d();
 const sleep = createSleep();
 let afk = null;
 let faceMood = "neutral"; // was der Server als erkannt kennt
@@ -111,10 +113,11 @@ function addVrm(v) {
   scene.add(v.scene);
   armRig = v.humanoid ? createArmRig(v) : null;
   motion = v.humanoid ? createMotion(v, flip) : null;
+  frameCamera(v);
+  items.attach(v, Math.max(0.1, modelTop - headY)); // in der Grundhaltung, bevor die Arme sinken
   applyArmPose(v);
   headBone = v.humanoid ? v.humanoid.getNormalizedBoneNode("head") : null;
   neckBone = v.humanoid ? v.humanoid.getNormalizedBoneNode("neck") : null;
-  frameCamera(v);
 }
 
 // Kamera nach jedem Laden am Kopf des Modells ausrichten
@@ -139,6 +142,7 @@ function frameCamera(v) {
 
 function removeVrm() {
   if (!vrm) return;
+  items.detach();
   scene.remove(vrm.scene);
   VRMUtils.deepDispose(vrm.scene);
   vrm = null;
@@ -369,6 +373,7 @@ const tracker = (OBS ? createRemote : createTracker)({
       // Nur der Bildausschnitt wandert, die Figur selbst bleibt unverzerrt
       camera.setViewOffset(spot.size, spot.size, spot.size / 2 - spot.center, -top, innerWidth, innerHeight);
     }
+    items.update(dt);
     if (vrm) vrm.update(dt);
     if (!document.hidden) renderer.render(scene, camera);
     renderer.domElement.style.opacity = sleepImage.show(sleep, !!spot?.mirror);
@@ -385,7 +390,7 @@ startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
 // Beim Schlafen ruht die Stimmung, danach kommt sie zurück
 let currentMood = "neutral";
 function showMood() {
-  mood.set(react.moods && !afk ? currentMood : "neutral");
+  mood.set(react.moods && !afk && !currentMood.startsWith("x") ? currentMood : "neutral");
 }
 function setAfk(next) {
   if (next && !afk) motion?.rest();
@@ -410,7 +415,8 @@ const change = connect("3d", tracker, (state) => {
   currentMood = state.mood;
   faceMood = state.faceMood;
   setAfk(state.afk);
-  place.set(settings.place_3d);
+  place.set(PREVIEW ? [0.5, 0, 0.85, 0] : settings.place_3d);
+  items.set(settings.items.filter((i) => i.avatar === settings.model));
   applyBackground(settings.background, tracker.running);
   showModel(settings.model, state.modelUrl);
   if (OBS) handTracker.enabled = settings.hands && react.hands;
@@ -474,6 +480,7 @@ onCommand((c) => {
     showMood();
   }
   if ("afk" in c) setAfk(c.afk);
+  if ("muted" in c) tracker.setInput({ muted: c.muted });
   if (c.calibrate && !OBS) calibrate();
   if (c.emote && react.emotes && !afk) motion?.play(c.emote);
   if (c.center) motion?.reset();
@@ -482,6 +489,18 @@ onCommand((c) => {
     motion?.move(spot?.mirror ? -x : x, z, c.run);
   }
 });
+
+// Pixel pro Kopfgröße, gemessen in der Ebene des Kopfes
+const probe = new THREE.Vector3();
+function pixelsPerHead() {
+  const bone = vrm?.humanoid?.getRawBoneNode("head");
+  if (!bone) return 100;
+  bone.getWorldPosition(probe);
+  const y = probe.clone().project(camera).y;
+  probe.y += items.unit;
+  return ((probe.project(camera).y - y) / 2) * innerHeight;
+}
+answerDrags(pixelsPerHead, items.drag);
 
 function calibrate() {
   const pose = tracker.pose;

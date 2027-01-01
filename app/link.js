@@ -12,6 +12,7 @@ channel?.addEventListener("message", (e) => deliver(e.data));
 // Als Browser-Quelle in OBS: durchsichtig, ohne Bedienelemente und ohne eigene Kamera
 const obsMode = new URLSearchParams(location.search).get("obs"); // "part" steckt in obs.html
 export const OBS = obsMode !== null;
+export const PREVIEW = obsMode === "preview"; // Vorschau im Dashboard
 if (OBS) document.documentElement.classList.add("obs");
 
 export async function post(path, data) {
@@ -38,11 +39,11 @@ export function connect(kind, tracker, onState) {
   // Erst Kamera und Mikrofon abgleichen, dann zeichnen lassen
   function apply(state) {
     const s = state.settings;
-    tracker.setInput({ camera: s.camera, mouth: s.mouth, mic: s.mic, calibration: s.calibration, neutral: s.neutral_face, moodSense: s.mood_sense, camDevice: s.cam_device, micDevice: s.mic_device });
+    tracker.setInput({ muted: state.muted, camera: s.camera, mouth: s.mouth, mic: s.mic, calibration: s.calibration, neutral: s.neutral_face, moodSense: s.mood_sense, camDevice: s.cam_device, micDevice: s.mic_device });
     onState(state);
   }
   // Befehle aus Dashboard, Tasten und Stream Deck kommen über den Server, verbindet sich selbst neu
-  new EventSource("/api/events" + (OBS ? `?obs=${obsMode === "part" ? "part" : 1}&kind=${kind}` : "")).onmessage = (e) => deliver(JSON.parse(e.data));
+  new EventSource("/api/events" + (OBS ? `?obs=${obsMode === "part" || PREVIEW ? obsMode : 1}&kind=${kind}` : "")).onmessage = (e) => deliver(JSON.parse(e.data));
   // Pegelanzeige im Dashboard
   setInterval(() => tracker.micOn && sendCommand({ level: tracker.micDb }), 100);
   async function sync() {
@@ -58,7 +59,7 @@ export function connect(kind, tracker, onState) {
       fps: String(tracker.fps),
     });
     try {
-      const res = await fetch("/api/state" + "?" + (obsMode === "part" ? "" : OBS ? `obs=${kind}&w=${innerWidth}&h=${innerHeight}` : q)); // OBS zählt nicht als Avatar-Fenster
+      const res = await fetch("/api/state" + "?" + (obsMode === "part" || PREVIEW ? "" : OBS ? `obs=${kind}&w=${innerWidth}&h=${innerHeight}` : q)); // OBS zählt nicht als Avatar-Fenster
       const state = await res.json();
       if (!res.ok) return;
       // Nach einem Update mit den neuen Dateien weitermachen
@@ -89,6 +90,18 @@ export function tellReady(kind) {
   if (told || parent === window) return;
   told = true;
   setTimeout(() => parent.postMessage({ ready: kind }, location.origin), 150);
+}
+
+// Vorschau: Das Dashboard schickt, wie weit gezogen wurde, und bekommt die neuen Werte zurück.
+// unit() sagt, wie viele Pixel eine Einheit gerade groß ist.
+export function answerDrags(unit, drag) {
+  if (!PREVIEW) return;
+  addEventListener("message", (e) => {
+    if (e.origin !== location.origin || e.source !== parent || !e.data?.drag) return;
+    const { n, from, dx, dy } = e.data.drag;
+    const u = unit() || 1;
+    parent.postMessage({ dragged: { n, ...drag(n, from, dx / u, -dy / u) } }, location.origin);
+  });
 }
 
 // Laufen: nr sortiert Anfragen aus, die sich unterwegs überholt haben
