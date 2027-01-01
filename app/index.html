@@ -68,7 +68,7 @@
           <input type="checkbox" id="hands" role="switch" />
           <span><b>Hände und Arme</b><small>In 3D und 2D. Braucht etwas mehr Rechenleistung.</small></span>
         </label>
-        <label class="slider" for="zoom"><span><b>Größe im Bild</b><output id="zoomOut" for="zoom">100 %</output></span>
+        <label class="slider" for="zoom"><span><b>Größe im Avatar-Fenster</b><output id="zoomOut" for="zoom">100 %</output></span>
           <input type="range" id="zoom" min="0.2" max="2" step="0.05" value="1" />
         </label>
         <p id="message" class="message" role="status"></p>
@@ -91,6 +91,7 @@
             </label>
             <div class="meter" aria-hidden="true"><i id="level"></i><b id="threshold"></b></div>
             <div class="row">
+              <button type="button" id="micCal">Einpegeln</button>
               <button type="button" id="micTest">Mikrofon testen</button>
               <button type="button" id="micUse" hidden>Mikrofon für den Mund nutzen</button>
             </div>
@@ -286,10 +287,37 @@
         <li><b>Adresse kopieren</b>
           <span class="row"><button type="button" data-copy="3d.html">Adresse für 3D kopieren</button><button type="button" data-copy="2d.html">Adresse für 2D kopieren</button></span>
           <code id="obsUrl"></code></li>
-        <li><b>Browser-Quelle anlegen</b>In OBS unter Quellen auf <b class="in">+</b>, dann „Browser“. Adresse einfügen, Breite und Höhe auf 1080 stellen, fertig.</li>
+        <li><b>Browser-Quelle anlegen</b>In OBS unter Quellen auf <b class="in">+</b>, dann „Browser“. Adresse einfügen und Breite und Höhe wie deine Szene einstellen, meistens 1920 und 1080.</li>
         <li><b>In Videocalls nutzen</b>In OBS „Virtuelle Kamera starten“ und in Zoom, Teams oder Discord „OBS Virtual Camera“ auswählen.</li>
       </ol>
       <p id="obsState" class="tip" role="status"></p>
+      <div class="box">
+        <div class="head">
+          <h3>Platz in der Szene</h3>
+          <div class="segments" role="group" aria-label="Welcher Avatar">
+            <label><input type="radio" name="placeKind" value="3d" checked /><span>3D</span></label>
+            <label><input type="radio" name="placeKind" value="2d" /><span>2D</span></label>
+          </div>
+        </div>
+        <p class="note">Zieh den Avatar dahin, wo er im Stream stehen soll. Hände und Arme dürfen über den gestrichelten Rahmen hinaus.</p>
+        <div id="scene" class="scene">
+          <div id="sceneBox" class="scene-box" tabindex="0" role="group" aria-label="Avatar verschieben, auch mit den Pfeiltasten"><img id="sceneImg" alt="" draggable="false" /></div>
+        </div>
+        <div class="row">
+          <button type="button" data-place="left">Unten links</button>
+          <button type="button" data-place="middle">Unten Mitte</button>
+          <button type="button" data-place="right">Unten rechts</button>
+          <button type="button" data-place="reset" class="quiet">Zurücksetzen</button>
+        </div>
+        <label class="slider" for="placeSize"><span><b>Größe in der Szene</b><output id="placeSizeOut" for="placeSize"></output></span>
+          <input type="range" id="placeSize" min="0.15" max="3" step="0.05" />
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="placeMirror" role="switch" />
+          <span><b>Spiegeln</b><small>Dreht die Figur um, zum Beispiel damit sie ins Bild schaut.</small></span>
+        </label>
+        <p id="sceneNote" class="note"></p>
+      </div>
       <p class="note">Starte den 3D-Avatar vor OBS. Ist die Quelle leer, in ihren Eigenschaften auf „Cache der aktuellen Seite aktualisieren“ klicken.</p>
       <details>
         <summary>Alternative: Fenster aufnehmen mit Greenscreen</summary>

@@ -28,6 +28,7 @@ export async function post(path, data) {
 export function connect(kind, tracker, onState) {
   let changes = 0; // Antworten von vor einer eigenen Änderung sind veraltet
   let waiting = false;
+  let again = false;
   let version = null;
   onCommand((c) => {
     if (c.reload) location.reload();
@@ -44,7 +45,7 @@ export function connect(kind, tracker, onState) {
   // Pegelanzeige im Dashboard
   setInterval(() => tracker.micOn && sendCommand({ level: tracker.micDb }), 100);
   async function sync() {
-    if (waiting) return;
+    if (waiting) return (again = true); // danach nochmal, sonst fehlt die letzte Änderung
     waiting = true;
     const before = changes;
     const q = new URLSearchParams({
@@ -56,7 +57,7 @@ export function connect(kind, tracker, onState) {
       fps: String(tracker.fps),
     });
     try {
-      const res = await fetch("/api/state" + (OBS ? "" : "?" + q)); // OBS zählt nicht als Avatar-Fenster
+      const res = await fetch("/api/state" + "?" + (OBS ? `obs=${kind}&w=${innerWidth}&h=${innerHeight}` : q)); // OBS zählt nicht als Avatar-Fenster
       const state = await res.json();
       if (!res.ok) return;
       // Nach einem Update mit den neuen Dateien weitermachen
@@ -67,6 +68,10 @@ export function connect(kind, tracker, onState) {
       // Server beendet oder startet neu, das Bild läuft einfach weiter
     } finally {
       waiting = false;
+      if (again) {
+        again = false;
+        sync();
+      }
     }
   }
   sync();

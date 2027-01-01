@@ -26,7 +26,7 @@ Eigene 3D-Modelle brauchen das Format `.vrm`, eigene 2D-Figuren ein bis vier PNG
 
 Der Mund folgt der Kamera, dem Mikrofon oder beidem. Beim Mikrofon erkennt er auch A, E, I, O und U. Nur mit Mikrofon geht es auch ganz ohne Kamera. Einstellungen lassen sich im Dashboard als Profil speichern und als Datei weitergeben.
 
-In OBS kommt der Avatar als Browser-Quelle mit durchsichtigem Hintergrund, zum Beispiel `http://127.0.0.1:8420/3d.html?obs=1`. Diese Seite hat keine Kamera, sie zeichnet die Bewegungen aus dem Avatar-Fenster nach.
+In OBS kommt der Avatar als Browser-Quelle mit durchsichtigem Hintergrund, zum Beispiel `http://127.0.0.1:8420/3d.html?obs=1`. Diese Seite hat keine Kamera, sie zeichnet die Bewegungen aus dem Avatar-Fenster nach. Breite und Höhe der Quelle wie die Szene einstellen, den Platz des Avatars wählst du im Dashboard.
 
 Tasten im Avatar-Fenster: `F1` bis `F10` Stimmungen, `9` kalibrieren, `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messwerte. Nur in 3D: `F` ganzer Körper, Pfeiltasten laufen, `Shift` rennen, `1` bis `5` Emotes, `0` zur Mitte. Stimmungen und Emotes sind im Dashboard umbelegbar und gehen mit Zusatztaste auch in Spielen. Dafür ist die App ab Version 1.4.0 nötig, ein Update über den Knopf reicht nicht.
 
@@ -49,6 +49,7 @@ In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
 - `app/mic.js`, `vowels.js`: Mundbewegung über das Mikrofon
 - `app/motion.js`: Laufen und Emotes
 - `app/mood.js`: Stimmungen
+- `app/place.js`: Platz in der OBS-Szene
 - `app/remote.js`: überträgt die Bewegungen an die OBS-Quelle
 - `app/arms3d.js`: Arme und Finger der 3D-Modelle
 - `app/2d.html`, `avatar2d.js`, `arms2d.js`, `figure2d.js`, `rig2d.js`: 2D-Comic, Hände und eigene Figuren

@@ -237,3 +237,8 @@ html.obs,
 .obs #avatar {
   filter: none;
 }
+
+/* Platz und Größe setzt avatar2d.js */
+.obs .avatar-wrap {
+  position: fixed;
+}
