@@ -124,6 +124,22 @@ async function createLandmarker() {
   }
 }
 
+// Lief die Kamera in diesem Fenster schon, nach dem Neuladen gleich wieder starten
+function remember(on) {
+  try {
+    sessionStorage.setItem("camera", on ? "1" : "");
+  } catch {
+    // privater Modus, dann eben von Hand starten
+  }
+}
+export function resumeCamera(startBtn) {
+  try {
+    if (sessionStorage.getItem("camera")) startBtn.click();
+  } catch {
+    // siehe oben
+  }
+}
+
 // Erzeugt den Tracker: Kamera, FaceLandmarker, Glättung und rAF-Loop.
 // onUpdate(ts, state) wird jeden Frame aufgerufen, Renderer lesen tracker.values.
 export function createTracker({ video, onUpdate }) {
@@ -165,9 +181,11 @@ export function createTracker({ video, onUpdate }) {
       await video.play();
 
       state.running = true;
+      remember(true);
       startBtn.textContent = "Kamera läuft";
       setStatus("Kamera läuft. Bilder werden nur lokal verarbeitet, nichts wird gespeichert oder gesendet.", true);
     } catch (err) {
+      remember(false);
       startBtn.disabled = false;
       startBtn.textContent = "Kamera starten";
       const name = err && err.name;

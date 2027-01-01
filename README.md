@@ -4,23 +4,25 @@ Ein 3D- oder 2D-Avatar, der live deinem Gesicht und deinen Händen folgt. Läuft
 
 ## Installieren
 
-**macOS**, im Terminal:
+**Mac mit Apple-Chip**, einmal im Terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jeremy-radtke/3d-avater-obs-project/main/install.sh | bash
 ```
 
-Danach auf dem Schreibtisch „3D-Avatar starten“ doppelklicken. Installiert wird nach `~/3D-Avatar`, ohne Admin-Passwort.
+Danach „3D-Avatar“ wie jede andere App öffnen, zum Beispiel über Spotlight.
 
-**Windows** (noch nicht auf einem Windows-Rechner getestet): auf GitHub „Code“, „Download ZIP“, entpacken und `start.bat` doppelklicken.
+**Windows:** [3D-Avatar-Windows.exe](https://github.com/jeremy-radtke/3d-avater-obs-project/releases/latest/download/3D-Avatar-Windows.exe) herunterladen und doppelklicken. Die Datei ist nicht signiert, Windows warnt deshalb beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“.
 
-Nötig sind [Python 3.9 oder neuer](https://www.python.org/downloads/), ein aktueller Browser, eine Webcam und Internet für die 3D- und Erkennungsbibliotheken.
+Nötig sind ein aktueller Browser, eine Webcam und Internet für die 3D- und Erkennungsbibliotheken. Python ist in der App enthalten.
+
+**Ohne App** (Intel-Mac, Linux, Entwicklung): Repo laden und `start.command` oder `start.bat` starten, dafür ist [Python 3.9 oder neuer](https://www.python.org/downloads/) nötig. Dort zeigt ein Terminal den Zustand, `D` öffnet das Dashboard, `Q` beendet.
 
 ## Benutzen
 
-Beim Start öffnet sich das Dashboard. Dort stehen auch die Schritte für OBS und eigene Modelle. Das Terminal zeigt, ob alles läuft: `D` öffnet das Dashboard, `Q` beendet.
+Beim Start öffnet sich das Dashboard. Dort stehen auch die Schritte für OBS und eigene Modelle. Unter „Programm“ kannst du neu starten, beenden und aktualisieren. Sind 15 Minuten lang keine Seiten mehr offen, beendet sich die App selbst.
 
-Eigene 3D-Modelle brauchen das Format `.vrm`, eigene 2D-Figuren ein bis vier PNG-Bilder. Live2D ist nicht dabei, weil der Hersteller für solche Programme eine eigene Genehmigung verlangt.
+Eigene 3D-Modelle brauchen das Format `.vrm`, eigene 2D-Figuren ein bis vier PNG-Bilder. Avatare aus veadotube mini 1.4 (`.veadomini`) und PNGTuber Plus (`.save`) lassen sich importieren. Live2D ist nicht dabei, weil der Hersteller für solche Programme eine eigene Genehmigung verlangt.
 
 Tasten im Avatar-Fenster: `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messwerte. Nur in 3D: `F` ganzer Körper, Pfeiltasten laufen, `Shift` rennen, `1` bis `5` Emotes, `0` zur Mitte.
 
@@ -29,7 +31,7 @@ Tasten im Avatar-Fenster: `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messw
 1. Änderungen machen und die Zahl in `VERSION` erhöhen, zum Beispiel `1.0.0` auf `1.1.0`.
 2. Auf `main` committen und pushen.
 
-Installierte Versionen zeigen das Update im Dashboard an, GitHub braucht dafür manchmal ein paar Minuten. Ohne neue Zahl in `VERSION` gibt es keinen Hinweis. Eigene Modelle und Einstellungen liegen in `data/` und bleiben erhalten. Die vorige Version liegt danach in `data/backup`.
+GitHub baut daraus automatisch Mac-App und EXE, testet beide und legt sie unter „Releases“ ab. Installierte Versionen zeigen das Update im Dashboard an, GitHub braucht dafür manchmal ein paar Minuten. Ohne neue Zahl in `VERSION` gibt es keinen Hinweis. Eigene Modelle und Einstellungen liegen in `data/` und bleiben erhalten. Die vorige Version liegt danach in `data/backup`. Der Ordner ist `~/Library/Application Support/3D-Avatar` auf dem Mac und `%LOCALAPPDATA%\3D-Avatar` unter Windows.
 
 In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
 
@@ -40,11 +42,13 @@ In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
 - `app/3d.html`, `avatar3d.js`: 3D-Avatar (VRM)
 - `app/motion.js`: Laufen und Emotes
 - `app/arms3d.js`: Arme und Finger der 3D-Modelle
-- `app/2d.html`, `avatar2d.js`, `arms2d.js`, `figure2d.js`: 2D-Comic, Hände und eigene PNG-Figuren
+- `app/2d.html`, `avatar2d.js`, `arms2d.js`, `figure2d.js`, `rig2d.js`: 2D-Comic, Hände und eigene Figuren
 - `app/tracking.js`, `hands.js`: Erkennung von Gesicht und Händen
+- `launcher.py`, `build/`, `.github/workflows/`: Mac-App und Windows-EXE
 - `install.sh`, `start.command`, `start.bat`: Installation und Start
 
 ## Verwendet
 
 - [three.js](https://github.com/mrdoob/three.js) und [three-vrm](https://github.com/pixiv/three-vrm) (MIT), [MediaPipe](https://github.com/google-ai-edge/mediapipe) (Apache 2.0)
+- Bewegungsregeln für `.save`-Avatare nach [PNGTuber Plus](https://github.com/kaiakairos/PNGTuber-Plus) (gemeinfrei)
 - Testmodell `VRM1_Constraint_Twist_Sample`, © 2022 pixiv Inc., [VRM Public License 1.0](https://vrm.dev/licenses/1.0/)

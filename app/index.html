@@ -16,12 +16,11 @@
       <a href="#figuren">2D-Figuren</a>
       <a href="#obs">Mit OBS verbinden</a>
       <a href="#hilfe">Hilfe</a>
-      <a href="#update">Update<span id="updateDot" class="dot" hidden></span></a>
+      <a href="#update">Programm<span id="updateDot" class="dot" hidden></span></a>
     </nav>
-    <button id="quit" class="quiet" type="button">Beenden</button>
   </header>
 
-  <p id="offline" class="banner" role="alert" hidden>Der Server läuft nicht mehr. Starte den 3D-Avatar neu, diese Seite verbindet sich dann von selbst.</p>
+  <p id="offline" class="banner" role="alert" hidden>Keine Verbindung zum Programm. Öffne den 3D-Avatar wieder per Doppelklick, diese Seite verbindet sich dann von selbst.</p>
 
   <main>
     <section id="start" class="stage-card">
@@ -113,15 +112,21 @@
     <section id="figuren">
       <div class="head">
         <h2>2D-Figuren</h2>
-        <button id="addFigure" type="button">Figur hinzufügen</button>
+        <div class="row">
+          <button id="importFigure" type="button">Avatar-Datei importieren</button>
+          <button id="addFigure" type="button">Aus PNGs bauen</button>
+          <input type="file" id="figureFile" accept=".veadomini,.veado,.save" hidden />
+        </div>
       </div>
-      <p class="note">Aus PNG-Bildern, wie bei PNGTubern. Ein Bild reicht, mit vier bewegen sich Mund und Augen.</p>
+      <p class="note">Avatare aus veadotube mini (<code>.veadomini</code>) und PNGTuber Plus (<code>.save</code>) direkt importieren oder aus bis zu vier PNGs selbst bauen.</p>
       <p id="figureMessage" class="message" role="status"></p>
       <ul id="figures" class="models"></ul>
       <details>
         <summary>Welche 2D-Modelle gehen und warum kein Live2D?</summary>
         <ul>
-          <li><b>Bilder vorbereiten:</b> PNG oder WebP mit durchsichtigem Hintergrund, alle gleich groß und die Figur immer an derselben Stelle.</li>
+          <li><b>veadotube mini:</b> Dateien aus Version 1.4 (<code>.veadomini</code>). Bei neueren <code>.veado</code>-Dateien dort „export image“ nutzen und die PNGs hier einbauen.</li>
+          <li><b><a href="https://kaiakairos.itch.io/pngtuber-plus" target="_blank" rel="noopener">PNGTuber Plus</a>:</b> <code>.save</code> mit Wackeln und Nachziehen. Übernommen wird das erste Kostüm, ohne Tastenkürzel und Masken.</li>
+          <li><b>Eigene Bilder:</b> PNG oder WebP mit durchsichtigem Hintergrund, alle gleich groß und die Figur immer an derselben Stelle.</li>
           <li><b>Vier Zustände:</b> normal, Mund offen, Augen zu, Mund offen mit Augen zu. Fehlt eins, wird das normale Bild gezeigt.</li>
           <li><b>Fertige finden:</b> Auf <a href="https://booth.pm/en/search/pngtuber" target="_blank" rel="noopener">BOOTH</a> oder <a href="https://itch.io/game-assets/free/tag-pngtuber" target="_blank" rel="noopener">itch.io</a> nach „PNGTuber“ suchen und die Nutzungsregeln lesen.</li>
           <li><b>Live2D (<code>.moc3</code>):</b> geht nicht. Der Hersteller verlangt für Programme, die beliebige Modelle laden, eine eigene Genehmigung, auch von Privatpersonen.</li>
@@ -149,6 +154,7 @@
 
     <section id="hilfe">
       <h2>Hilfe</h2>
+      <details><summary>Irgendwas hängt</summary><p>Unten unter „Programm“ zuerst das Avatar-Fenster neu laden, dann das Programm neu starten. Die Kamera geht danach von selbst wieder an.</p></details>
       <details><summary>Avatar friert in OBS ein</summary><p>Das Avatar-Fenster darf nicht minimiert oder komplett verdeckt sein. Browser halten unsichtbare Fenster an.</p></details>
       <details><summary>Das Fenster fehlt in OBS oder ist schwarz</summary><p data-os="mac">Systemeinstellungen, „Datenschutz &amp; Sicherheit“, „Bildschirmaufnahme“: OBS erlauben und OBS neu starten.</p><p data-os="win">In den Eigenschaften der Fensteraufnahme eine andere Aufnahmemethode wählen.</p></details>
       <details><summary>Kamera startet nicht</summary><p>Zugriff im Browser für diese Seite erlauben. Prüfe auch, ob ein anderes Programm die Kamera gerade benutzt.</p></details>
@@ -158,13 +164,23 @@
     </section>
 
     <section id="update">
-      <h2>Update</h2>
+      <h2>Programm und Update</h2>
+      <div class="row">
+        <button id="reloadAvatar" type="button">Avatar-Fenster neu laden</button>
+        <button id="restart" type="button">Programm neu starten</button>
+        <button id="quit" type="button">Beenden</button>
+      </div>
+      <p id="appMessage" class="message" role="status"></p>
       <p id="updateText">Suche nach Updates …</p>
       <div class="row">
         <button id="updateApply" class="primary" type="button" hidden>Update installieren</button>
         <button id="updateCheck" type="button">Nach Updates suchen</button>
       </div>
       <p class="note">Deine Modelle und Einstellungen bleiben bei einem Update erhalten.</p>
+      <details id="logBox">
+        <summary>Protokoll</summary>
+        <pre id="log" tabindex="0"></pre>
+      </details>
     </section>
   </main>
 

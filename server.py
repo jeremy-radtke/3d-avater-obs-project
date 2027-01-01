@@ -3,6 +3,7 @@
 
 Nur Python-Standardbibliothek, ab Python 3.9. Läuft ausschließlich auf 127.0.0.1.
 """
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import time
 import unicodedata
 import webbrowser
 import zipfile
+import zlib
 from collections import deque
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,7 +28,7 @@ APP = ROOT / "app"
 DATA = ROOT / "data"  # eigene Modelle und Einstellungen, bleibt bei Updates erhalten
 USER_MODELS = DATA / "models"
 FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
-SLOTS = ("normal", "mouth", "blink", "both")
+SLOTS = ("normal", "mouth", "blink", "both", "rig")  # rig: bewegte Ebenen aus PNGTuber Plus
 SETTINGS = DATA / "settings.json"
 
 REPO = "jeremy-radtke/3d-avater-obs-project"
@@ -34,11 +36,13 @@ BRANCH = "main"
 RAW_URL = os.environ.get("AVATAR_RAW_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/VERSION")
 ZIP_URL = os.environ.get("AVATAR_ZIP_URL", f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}")
 # Nur das wird bei einem Update ersetzt
+# Neuere App-Dateien kommen mit, launcher.py steckt fest in der App
 MANAGED = ["app", "server.py", "start.command", "start.bat", "install.sh", "README.md", "VERSION"]
 
-PORTS = range(8420, 8430)
+PORTS = [int(os.environ["AVATAR_PORT"])] if os.environ.get("AVATAR_PORT") else range(8420, 8430)
 MAX_MODEL = 300 * 1024 * 1024
 MAX_IMAGE = 20 * 1024 * 1024
+MAX_RIG = 100 * 1024 * 1024
 RESTART = 42
 DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait"}
 
@@ -46,7 +50,9 @@ lock = threading.RLock()
 update_lock = threading.Lock()
 log_lines = deque(maxlen=200)
 windows = {}  # offene Avatar-Fenster
-plain_output = not sys.stdout.isatty()
+plain_output = not sys.stdout or not sys.stdout.isatty()
+as_app = os.environ.get("AVATAR_APP") == "1"  # Mac-App oder EXE, ohne Terminal
+last_contact = time.monotonic()
 started = time.time()
 exit_code = 0
 httpd = None
@@ -247,6 +253,33 @@ def image_type(head):
     return None
 
 
+def read_veadomini(data):
+    """Bilder aus veadotube mini 1.4, das ist ein ZIP mit einem Ordner pro Zustand."""
+    if not data.startswith(b"PK"):
+        raise UserError("Dieses veadotube-Format lässt sich nicht direkt lesen. In veadotube mini „export image“ nutzen und die PNGs über „Aus PNGs bauen“ laden.")
+    found = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for item in z.infolist()[:400]:
+                folder, _, name = item.filename.rpartition("/")
+                low = name.lower()
+                if not low.endswith((".png", ".webp")) or "__MACOSX" in folder:
+                    continue
+                talking, closed = "open" in low, "blink" in low
+                slot = "both" if talking and closed else "mouth" if talking else "blink" if closed else "normal"
+                if slot in found.setdefault(folder, {}) or item.file_size > MAX_IMAGE:
+                    continue
+                body = z.read(item)
+                if image_type(body[:12]):
+                    found[folder][slot] = body
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error):
+        raise UserError("Die Datei ist beschädigt.")
+    states = [s for s in found.values() if "normal" in s][:10]
+    if not states:
+        raise UserError("In der Datei sind keine passenden PNG-Bilder.")
+    return states
+
+
 def figure_images(figure_id):
     path = figure_dir(figure_id)
     if not path:
@@ -269,7 +302,11 @@ def curl(url, *args, timeout=20):
     exe = shutil.which("curl")
     if not exe:
         raise UserError("curl wurde nicht gefunden, Updates gehen nur von Hand.")
-    res = subprocess.run([exe, "-fsSL", "--max-time", str(timeout), *args, url], capture_output=True)
+    res = subprocess.run(
+        [exe, "-fsSL", "--max-time", str(timeout), *args, url],
+        stdin=subprocess.DEVNULL, capture_output=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # kein aufblitzendes Fenster unter Windows
+    )
     if res.returncode:
         raise UserError("GitHub ist gerade nicht erreichbar. Internet prüfen und nochmal versuchen.")
     return res.stdout
@@ -383,6 +420,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def allowed(self, write=False):
         """Nur Aufrufe von diesem Rechner und dieser Seite, keine fremden Webseiten."""
+        global last_contact
         port = self.server.server_port
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         ok = self.headers.get("Host") in hosts
@@ -391,6 +429,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not ok:
             self.close_connection = True
             self.reply({"error": "Nicht erlaubt."}, 403)
+        else:
+            last_contact = time.monotonic()
         return ok
 
     def reply(self, data, code=200):
@@ -428,6 +468,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply(state())
         elif url.path == "/api/models":
             self.reply(list_models())
+        elif url.path == "/api/log":
+            self.reply({"started": started, "lines": list(log_lines)})
         elif url.path == "/api/thumb":
             path = model_path(query.get("id", ""))
             body, mime = thumbnail(path) if path else (None, None)
@@ -439,7 +481,7 @@ class Handler(SimpleHTTPRequestHandler):
             slot = query.get("slot")
             if base and slot in SLOTS and (base / slot).is_file():
                 body = (base / slot).read_bytes()
-                self.send_bytes(body, image_type(body[:12]) or "application/octet-stream")
+                self.send_bytes(body, "application/json" if slot == "rig" else image_type(body[:12]) or "application/octet-stream")
             else:
                 self.reply({"error": "Kein Bild."}, 404)
         elif url.path == "/api/update":
@@ -479,7 +521,9 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/settings": self.post_settings,
             "/api/models": lambda: self.upload(parse_qs(url.query).get("name", ["modell.vrm"])[0]),
             "/api/figures": self.upload_figure,
+            "/api/figures/import": self.import_veadomini,
             "/api/update": self.post_update,
+            "/api/restart": self.post_restart,
             "/api/quit": self.post_quit,
         }
         action = actions.get(url.path)
@@ -544,15 +588,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.close_connection = True
         query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
         size = int(self.headers.get("Content-Length") or 0)
-        if not 0 < size <= MAX_IMAGE:
-            raise UserError("Das Bild ist leer oder größer als 20 MB.")
         slot = query.get("slot", "normal")
         if slot not in SLOTS:
             raise UserError("Ungültige Anfrage.")
+        if not 0 < size <= (MAX_RIG if slot == "rig" else MAX_IMAGE):
+            raise UserError("Die Datei ist leer oder zu groß.")
         body = self.rfile.read(size)
         if len(body) != size:
             raise UserError("Übertragung abgebrochen.")
-        if not image_type(body[:12]):
+        if slot == "rig":
+            if json.loads(body).get("format") != "pngtuber-plus":
+                raise UserError("Ungültige Anfrage.")
+        elif not image_type(body[:12]):
             raise UserError("Bitte PNG oder WebP mit durchsichtigem Hintergrund nehmen.")
         with lock:
             if "id" in query:
@@ -562,14 +609,36 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 if slot != "normal":
                     raise UserError("Das normale Bild fehlt.")
-                base = Path(safe_name(query.get("name", "Figur"))).stem
-                path, n = FIGURES / base, 2
-                while path.exists():
-                    path, n = FIGURES / f"{base} {n}", n + 1
-                path.mkdir(parents=True)
-                log(f"2D-Figur hinzugefügt: {path.name}")
+                path = self.new_figure(query.get("name", "Figur"))
             (path / slot).write_bytes(body)
         return {"id": f"user/{path.name}"}
+
+    def new_figure(self, name):
+        base = Path(safe_name(name)).stem
+        path, n = FIGURES / base, 2
+        while path.exists():
+            path, n = FIGURES / f"{base} {n}", n + 1
+        path.mkdir(parents=True)
+        log(f"2D-Figur hinzugefügt: {path.name}")
+        return path
+
+    def import_veadomini(self):
+        self.close_connection = True
+        query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= MAX_RIG:
+            raise UserError("Die Datei ist leer oder größer als 100 MB.")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise UserError("Übertragung abgebrochen.")
+        ids = []
+        with lock:
+            for images in read_veadomini(body):
+                path = self.new_figure(query.get("name", "Figur"))
+                for slot, image in images.items():
+                    (path / slot).write_bytes(image)
+                ids.append(f"user/{path.name}")
+        return {"id": ids[0], "count": len(ids)}
 
     def delete_figure(self, figure_id):
         path = figure_dir(figure_id)
@@ -590,11 +659,18 @@ class Handler(SimpleHTTPRequestHandler):
         log(f"Modell entfernt: {path.name}")
 
     def post_update(self):
+        self.body_json()  # lesen, sonst stört der Rest die nächste Anfrage
         v = apply_update()
         stop_soon(RESTART)
         return {"version": v}
 
+    def post_restart(self):
+        self.body_json()  # lesen, sonst stört der Rest die nächste Anfrage
+        log("Neustart aus dem Dashboard")
+        stop_soon(RESTART)
+
     def post_quit(self):
+        self.body_json()  # lesen, sonst stört der Rest die nächste Anfrage
         log("Beenden aus dem Dashboard")
         stop_soon(0)
 
@@ -622,7 +698,7 @@ def state():
         kind, name = settings["model"].split("/", 1)
         url = ("/models/user/" if kind == "user" else "/models/") + quote(name)
         return {
-            "app": "3d-avatar", "version": version(), "settings": dict(settings), "modelUrl": url,
+            "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
         }
@@ -721,6 +797,18 @@ class Server(ThreadingHTTPServer):
         pass  # Browser bricht Downloads beim Neuladen ab, das ist normal
 
 
+def stop_when_unused():
+    """Als App gibt es kein Fenster zum Schließen. Ist 15 Minuten keine Seite mehr offen, beenden."""
+    idle = 0
+    while idle < 15 * 60:
+        before = last_contact
+        time.sleep(10)
+        # Schritte zählen statt Uhrzeit vergleichen, sonst endet die App nach dem Ruhezustand
+        idle = 0 if last_contact != before else idle + 10
+    log("Seit 15 Minuten ist keine Seite offen, beende mich")
+    stop_soon(0)
+
+
 def serve():
     global httpd
     open_browser = "--no-browser" not in sys.argv
@@ -735,7 +823,7 @@ def serve():
                     webbrowser.open(f"http://127.0.0.1:{port}/")
                 return 0
     else:
-        print("Kein freier Port zwischen 8420 und 8429.")
+        print(f"Kein freier Port: {PORTS[0]} bis {PORTS[-1]}.")
         return 1
     url = f"http://127.0.0.1:{httpd.server_port}/"
     log(f"Gestartet auf {url}")
@@ -747,10 +835,12 @@ def serve():
 
     threading.Thread(target=run, daemon=True).start()
     threading.Thread(target=check_update, daemon=True).start()
+    if as_app:
+        threading.Thread(target=stop_when_unused, daemon=True).start()
     if open_browser:
         webbrowser.open(url)
     try:
-        if not plain_output and sys.stdin.isatty():
+        if not plain_output and sys.stdin and sys.stdin.isatty():
             terminal(url, stopped)
         stopped.wait()
     except KeyboardInterrupt:

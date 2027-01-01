@@ -1,3 +1,5 @@
 data/
 __pycache__/
+/build/avatar/
+/dist/
 .DS_Store

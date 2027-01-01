@@ -1,6 +1,11 @@
 // Verbindung zwischen Avatar-Fenster, Dashboard und lokalem Server
 const win = Math.random().toString(36).slice(2);
 
+// Direkter Draht zwischen Dashboard und Avatar-Fenster im selben Browser, ohne Umweg über den Server
+const channel = "BroadcastChannel" in window ? new BroadcastChannel("avatar") : null;
+export const sendCommand = (command) => channel?.postMessage(command);
+export const onCommand = (fn) => channel?.addEventListener("message", (e) => fn(e.data));
+
 export async function post(path, data) {
   const res = await fetch(path, {
     method: "POST",
@@ -16,6 +21,8 @@ export async function post(path, data) {
 export function connect(kind, tracker, onState) {
   let changes = 0; // Antworten von vor einer eigenen Änderung sind veraltet
   let waiting = false;
+  let version = null;
+  onCommand((c) => c.reload && location.reload());
   async function sync() {
     if (waiting) return;
     waiting = true;
@@ -30,7 +37,11 @@ export function connect(kind, tracker, onState) {
     try {
       const res = await fetch("/api/state?" + q);
       const state = await res.json();
-      if (res.ok && before === changes) onState(state);
+      if (!res.ok) return;
+      // Nach einem Update mit den neuen Dateien weitermachen
+      if (version && version !== state.version) return location.reload();
+      version = state.version;
+      if (before === changes) onState(state);
     } catch {
       // Server beendet oder startet neu, das Bild läuft einfach weiter
     } finally {
@@ -52,8 +63,3 @@ export function applyBackground(name, cameraRunning) {
   b.toggle("magenta", name === "magenta");
   b.toggle("clean", name !== "dark" && cameraRunning);
 }
-
-// Direkter Draht zwischen Dashboard und Avatar-Fenster im selben Browser, ohne Umweg über den Server
-const channel = "BroadcastChannel" in window ? new BroadcastChannel("avatar") : null;
-export const sendCommand = (command) => channel?.postMessage(command);
-export const onCommand = (fn) => channel?.addEventListener("message", (e) => fn(e.data));

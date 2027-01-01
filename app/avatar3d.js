@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
-import { createTracker, blinkScale, shouldHandleKey, addTrackingSource } from "./tracking.js";
+import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArmRig } from "./arms3d.js";
 import { connect, applyBackground, onCommand } from "./link.js";
@@ -41,7 +41,7 @@ wrap.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 
 // Kamera vor dem Gesicht (+Z), Ausschnitt Kopf bis Brust
-const camera = new THREE.PerspectiveCamera(25, window.innerWidth / window.innerHeight, 0.1, 20);
+const camera = new THREE.PerspectiveCamera(25, window.innerWidth / window.innerHeight, 0.1, 500); // weit genug für 20 % Größe
 camera.position.set(0, 1.37, 1.5);
 camera.lookAt(0, 1.37, 0);
 
@@ -285,6 +285,7 @@ const tracker = createTracker({
 });
 
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
+resumeCamera(startBtn);
 
 // Einstellungen kommen vom Dashboard, Tasten ändern sie ebenfalls dort
 const change = connect("3d", tracker, (state) => {

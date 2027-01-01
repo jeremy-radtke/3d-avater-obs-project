@@ -1,4 +1,5 @@
 import { post, sendCommand } from "./link.js";
+import { createRig, parseSave } from "./rig2d.js";
 
 const $ = (id) => document.getElementById(id);
 let models = [];
@@ -133,19 +134,60 @@ document.querySelectorAll("[data-move]").forEach((b) => {
   b.oncontextmenu = (e) => e.preventDefault();
 });
 
+// ---------- Programm ----------
+
+$("reloadAvatar").onclick = () => {
+  sendCommand({ reload: true });
+  say("appMessage", "Das Avatar-Fenster lädt neu.");
+};
+
+$("restart").onclick = async () => {
+  $("restart").disabled = true;
+  say("appMessage", "Startet neu …");
+  try {
+    const { started } = await request("/api/log");
+    await post("/api/restart");
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const log = await request("/api/log").catch(() => null);
+      if (log && log.started !== started) {
+        sendCommand({ reload: true });
+        return say("appMessage", "Läuft wieder.");
+      }
+    }
+    say("appMessage", "Das dauert ungewöhnlich lange. Bitte den 3D-Avatar per Doppelklick öffnen.", true);
+  } catch (err) {
+    say("appMessage", "Neustart hat nicht geklappt: " + err.message, true);
+  } finally {
+    $("restart").disabled = false;
+  }
+};
+
 $("quit").onclick = async () => {
-  if (!confirm("3D-Avatar beenden? Der Avatar lässt sich danach erst nach einem Neustart wieder öffnen.")) return;
+  if (!confirm("3D-Avatar beenden?")) return;
   try {
     await post("/api/quit");
     stopped = true;
-    $("offline").textContent = "3D-Avatar ist beendet. Du kannst diese Seite schließen.";
+    $("offline").textContent = "3D-Avatar ist beendet. Zum Starten wieder doppelklicken und diese Seite neu laden.";
     $("offline").hidden = false;
     $("live").textContent = "Beendet";
     $("live").classList.remove("on");
+    scrollTo(0, 0);
   } catch (err) {
-    say("message", "Beenden hat nicht geklappt: " + err.message, true);
+    say("appMessage", "Beenden hat nicht geklappt: " + err.message, true);
   }
 };
+
+async function showLog() {
+  if (!$("logBox").open || stopped) return;
+  const log = await request("/api/log").catch(() => null);
+  if (!log) return;
+  const atEnd = $("log").scrollHeight - $("log").scrollTop - $("log").clientHeight < 20;
+  $("log").textContent = log.lines.join("\n");
+  if (atEnd) $("log").scrollTop = $("log").scrollHeight;
+}
+$("logBox").ontoggle = showLog;
+setInterval(showLog, 2000);
 
 // ---------- Modelle ----------
 
@@ -250,9 +292,10 @@ function renderFigures() {
     q("img").hidden = false;
     q(".can").remove();
     q(".license").remove();
-    const n = Object.keys(f.images).length;
+    const n = Object.keys(f.images).filter((k) => k !== "rig").length;
     q(".meta").textContent = f.builtin
       ? "Folgt Mund, Augen, Brauen und Kopf genau."
+      : f.images.rig ? "Bewegte Ebenen aus PNGTuber Plus."
       : n === 1 ? "1 Bild, bewegt sich nur als Ganzes." : n + " Bilder, wechselt bei Mund und Augen.";
     q(".use").textContent = on ? "Ausgewählt" : "Verwenden";
     q(".use").disabled = on;
@@ -285,6 +328,42 @@ async function removeFigure(f) {
     say("figureMessage", "Löschen hat nicht geklappt: " + err.message, true);
   }
 }
+
+async function importFigure(file) {
+  if (!file) return;
+  const name = file.name.replace(/\.[^.]+$/, "");
+  const headers = { "X-Avatar": "1" };
+  if (file.size > 100 * 1024 * 1024) return say("figureMessage", "Die Datei ist größer als 100 MB.", true);
+  $("importFigure").disabled = true;
+  say("figureMessage", `„${file.name}“ wird importiert …`);
+  let id = null;
+  try {
+    let count = 1;
+    if (/\.save$/i.test(file.name)) {
+      const data = parseSave(await file.text());
+      const rig = await createRig(data);
+      rig.draw(0, false, false);
+      const still = await new Promise((done) => rig.canvas.toBlob(done, "image/png"));
+      ({ id } = await request("/api/figures?" + new URLSearchParams({ name }), { method: "POST", headers, body: still }));
+      await request("/api/figures?" + new URLSearchParams({ id, slot: "rig" }), { method: "POST", headers, body: JSON.stringify(data) });
+    } else {
+      ({ id, count } = await request("/api/figures/import?" + new URLSearchParams({ name }), { method: "POST", headers, body: file }));
+    }
+    await loadFigures();
+    await change({ figure: id });
+    say("figureMessage", (count > 1 ? `${count} Zustände aus „${file.name}“ importiert.` : `„${name}“ ist da und ausgewählt.`) + " Jetzt oben „2D-Avatar öffnen“.");
+  } catch (err) {
+    if (id) await request("/api/figures?id=" + encodeURIComponent(id), { method: "DELETE", headers }).catch(() => {});
+    say("figureMessage", "Import hat nicht geklappt: " + err.message, true);
+  } finally {
+    $("importFigure").disabled = false;
+  }
+}
+$("importFigure").onclick = () => $("figureFile").click();
+$("figureFile").onchange = (e) => {
+  importFigure(e.target.files[0]);
+  e.target.value = "";
+};
 
 $("addFigure").onclick = () => {
   $("figureForm").reset();
@@ -334,7 +413,9 @@ addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => {
   e.preventDefault();
   drag(0);
-  upload(e.dataTransfer.files[0]);
+  const file = e.dataTransfer.files[0];
+  if (file && /\.(veadomini|veado|save)$/i.test(file.name)) importFigure(file);
+  else upload(file);
 });
 
 // ---------- Update ----------

@@ -1,4 +1,4 @@
-import { createTracker, blinkScale, shouldHandleKey, addTrackingSource } from "./tracking.js";
+import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArms } from "./arms2d.js";
 import { createFigure } from "./figure2d.js";
@@ -46,6 +46,7 @@ const tracker = createTracker({
 const S = tracker.values;
 
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
+resumeCamera(startBtn);
 
 const startMs = performance.now();
 
