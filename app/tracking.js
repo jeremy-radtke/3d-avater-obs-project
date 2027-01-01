@@ -1,4 +1,5 @@
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
+import { createMic } from "./mic.js";
 
 export const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 export const MODEL_URL =
@@ -140,19 +141,36 @@ export function resumeCamera(startBtn) {
   }
 }
 
-// Erzeugt den Tracker: Kamera, FaceLandmarker, Glättung und rAF-Loop.
+const MESSAGES = {
+  NotAllowedError: "Zugriff wurde verweigert. Bitte im Browser Kamera und Mikrofon erlauben und nochmal starten.",
+  NotFoundError: "Nichts gefunden. Ist Kamera oder Mikrofon angeschlossen?",
+  NotReadableError: "Kamera oder Mikrofon wird gerade von einem anderen Programm benutzt.",
+};
+MESSAGES.SecurityError = MESSAGES.NotAllowedError;
+MESSAGES.OverconstrainedError = MESSAGES.NotFoundError;
+
+// Empfindlichkeit 0 bis 1 in einen Schwellwert in dB umrechnen
+export const micThreshold = (sensitivity) => -20 - sensitivity * 40;
+
+// Erzeugt den Tracker: Kamera, Mikrofon, Gesichtserkennung, Glättung und rAF-Loop.
 // onUpdate(ts, state) wird jeden Frame aufgerufen, Renderer lesen tracker.values.
 export function createTracker({ video, onUpdate }) {
+  const mic = createMic();
   const state = {
     faceSeen: false,
     running: false,
+    camera: false,
     fps: 0,
     landmarker: null,
     lastVideoTime: -1,
     fpsFrames: 0,
     fpsTime: performance.now(),
     statusEl: null,
+    input: { camera: true, mouth: "camera", mic: 0.5 },
+    camJaw: 0,
   };
+  let busy = false;
+  let failed = null;
 
   function setStatus(msg, ok = false) {
     if (!state.statusEl) return;
@@ -160,47 +178,85 @@ export function createTracker({ video, onUpdate }) {
     state.statusEl.classList.toggle("ok", ok);
   }
 
+  async function startCamera() {
+    setStatus("Modell wird geladen (einmalig, danach lokal)...");
+    if (!state.landmarker) state.landmarker = await createLandmarker();
+    setStatus("Kamera wird angefragt...");
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false,
+    });
+    await video.play();
+    state.camera = true;
+  }
+
+  function stopCamera() {
+    video.srcObject?.getTracks().forEach((t) => t.stop());
+    video.srcObject = null;
+    state.camera = false;
+    state.faceSeen = false;
+    state.camJaw = 0;
+    for (const k of Object.keys(smooth)) smooth[k].v = 0;
+  }
+
+  // Kamera und Mikrofon so ein- und ausschalten, wie es im Dashboard steht
+  async function applyInput() {
+    const wantMic = state.input.mouth !== "camera";
+    if (state.input.camera && !state.camera) await startCamera();
+    if (!state.input.camera && state.camera) stopCamera();
+    if (wantMic && !mic.on) {
+      setStatus("Mikrofon wird angefragt...");
+      await mic.start();
+    }
+    if (!wantMic && mic.on) mic.stop();
+  }
+
+  function report(err) {
+    setStatus(MESSAGES[err?.name] || "Fehler: " + (err?.message || String(err)));
+  }
+
   async function start(startBtn, statusEl) {
     state.statusEl = statusEl;
     startBtn.disabled = true;
+    busy = true;
     try {
-      setStatus("Modell wird geladen (einmalig, danach lokal)...");
-      if (!state.landmarker) state.landmarker = await createLandmarker();
-
-      setStatus("Kamera wird angefragt...");
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        const e = new Error("getUserMedia nicht verfügbar. Die Seite muss über http://127.0.0.1 oder HTTPS laufen.");
-        e.name = "NotSupported";
-        throw e;
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: false,
-      });
-      video.srcObject = stream;
-      await video.play();
-
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("Die Seite muss über http://127.0.0.1 oder HTTPS laufen.");
+      if (!state.input.camera && state.input.mouth === "camera") throw new Error("Kamera und Mikrofon sind aus. Im Dashboard mindestens eins einschalten.");
+      await applyInput();
       state.running = true;
       remember(true);
-      startBtn.textContent = "Kamera läuft";
-      setStatus("Kamera läuft. Bilder werden nur lokal verarbeitet, nichts wird gespeichert oder gesendet.", true);
+      startBtn.textContent = "Läuft";
+      setStatus("Läuft. Bild und Ton werden nur auf diesem Rechner ausgewertet, nichts wird gespeichert oder gesendet.", true);
     } catch (err) {
       remember(false);
       startBtn.disabled = false;
-      startBtn.textContent = "Kamera starten";
-      const name = err && err.name;
-      if (name === "NotAllowedError" || name === "SecurityError") {
-        setStatus('Kamerazugriff wurde verweigert. Bitte im Browser erlauben und erneut auf "Kamera starten" klicken.');
-      } else if (name === "NotFoundError" || name === "OverconstrainedError" || name === "NotReadableError") {
-        setStatus("Keine passende Kamera gefunden oder sie wird gerade von einer anderen App benutzt.");
-      } else if (name === "NotSupported") {
-        setStatus(err.message);
-      } else {
-        setStatus("Fehler: " + (err && err.message ? err.message : String(err)));
-      }
+      startBtn.textContent = "Starten";
+      report(err);
+    } finally {
+      busy = false;
     }
   }
 
+  async function setInput(input) {
+    state.input = { ...state.input, ...input };
+    const fits = state.input.camera === state.camera && (state.input.mouth !== "camera") === mic.on;
+    const key = `${state.input.camera} ${state.input.mouth}`;
+    if (fits) failed = null;
+    // Nach einem Fehler nicht jede Sekunde neu nachfragen, erst wieder nach einer Änderung
+    if (!state.running || busy || fits || failed === key) return;
+    busy = true;
+    try {
+      await applyInput();
+      setStatus("Läuft.", true);
+    } catch (err) {
+      failed = key;
+      report(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  let blinkAt = performance.now() + 3000;
   function loop(ts) {
     requestAnimationFrame(loop);
     state.fpsFrames++;
@@ -209,13 +265,30 @@ export function createTracker({ video, onUpdate }) {
       state.fpsFrames = 0;
       state.fpsTime = ts;
     }
-    if (state.running && state.landmarker && video.readyState >= 2 && video.currentTime !== state.lastVideoTime) {
+    smooth.jaw.v = state.camJaw;
+    if (state.camera && state.landmarker && video.readyState >= 2 && video.currentTime !== state.lastVideoTime) {
       state.lastVideoTime = video.currentTime;
       try {
         handleResults(state.landmarker.detectForVideo(video, ts), state, video, ts);
       } catch (err) {
         setStatus("Tracking-Fehler: " + (err && err.message ? err.message : String(err)));
       }
+    }
+    state.camJaw = smooth.jaw.v;
+    if (mic.on) {
+      const level = mic.read(ts, micThreshold(state.input.mic));
+      if (state.input.mouth === "mic") {
+        smooth.jaw.v = level * 0.75;
+        smooth.mouthPucker.v = smooth.mouthFunnel.v = 0;
+      } else {
+        smooth.jaw.v = Math.max(state.camJaw, level * 0.75);
+      }
+    }
+    // Ohne Gesicht im Bild ab und zu von selbst blinzeln
+    if (!state.faceSeen) {
+      const p = ts - blinkAt;
+      smooth.blinkL.v = smooth.blinkR.v = p > 0 && p < 160 ? 0.7 : 0;
+      if (p >= 160) blinkAt = ts + 2000 + Math.random() * 3500;
     }
     if (onUpdate) onUpdate(ts, state);
   }
@@ -233,6 +306,16 @@ export function createTracker({ video, onUpdate }) {
     get running() {
       return state.running;
     },
+    get camera() {
+      return state.camera;
+    },
+    get micOn() {
+      return mic.on;
+    },
+    get micDb() {
+      return mic.db;
+    },
     start,
+    setInput,
   };
 }

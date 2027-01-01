@@ -70,9 +70,9 @@ export async function createRig(data) {
   let wasTalking = false;
 
   // Ein Schritt entspricht einem Bild bei 60 Bildern pro Sekunde
-  function step(talking) {
+  function step(talking, bounce) {
     tick++;
-    if (talking && !wasTalking && jump === 0) speed = -250;
+    if (talking && !wasTalking && jump === 0) speed = -250 * bounce;
     wasTalking = talking;
     const before = jump;
     speed += 1000 / 60;
@@ -103,7 +103,7 @@ export async function createRig(data) {
       ];
     }
   }
-  step(false);
+  step(false, 1);
 
   // Bildausschnitt: alle Ebenen plus etwas Luft zum Wackeln
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -124,10 +124,10 @@ export async function createRig(data) {
 
   return {
     canvas,
-    draw(ts, talking, closed) {
+    draw(ts, talking, closed, bounce = 1) {
       const steps = last === null ? 0 : Math.min(6, Math.max(0, Math.round(((ts - last) * 60) / 1000)));
       if (steps || last === null) last = ts;
-      for (let i = 0; i < steps; i++) step(talking);
+      for (let i = 0; i < steps; i++) step(talking, bounce);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const n of drawOrder) {

@@ -142,7 +142,7 @@ async function showModel(id, url) {
     removeVrm();
     vrm = v;
     addVrm(vrm);
-    setStatus(tracker.running ? "Kamera läuft." : name + " ist bereit. Jetzt Kamera starten.", true);
+    setStatus(tracker.running ? "Läuft." : name + " ist bereit. Jetzt starten.", true);
   } catch (err) {
     if (id === currentModel) {
       setStatus(name + " lässt sich nicht laden. Bitte im Dashboard ein anderes Modell wählen.");
@@ -285,12 +285,16 @@ const tracker = createTracker({
 });
 
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
-resumeCamera(startBtn);
 
 // Einstellungen kommen vom Dashboard, Tasten ändern sie ebenfalls dort
+let resumed = false;
 const change = connect("3d", tracker, (state) => {
   if (settings.view === "full" && state.settings.view !== "full") motion?.reset();
   settings = state.settings;
+  if (!resumed) {
+    resumed = true;
+    resumeCamera(startBtn); // erst jetzt ist klar, ob Kamera oder Mikrofon gefragt sind
+  }
   applyBackground(settings.background, tracker.running);
   showModel(settings.model, state.modelUrl);
   if (settings.hands !== handTracker.enabled) {

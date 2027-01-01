@@ -22,7 +22,18 @@ export function connect(kind, tracker, onState) {
   let changes = 0; // Antworten von vor einer eigenen Änderung sind veraltet
   let waiting = false;
   let version = null;
-  onCommand((c) => c.reload && location.reload());
+  onCommand((c) => {
+    if (c.reload) location.reload();
+    if (c.sync) sync(); // im Dashboard wurde etwas geändert
+  });
+  // Erst Kamera und Mikrofon abgleichen, dann zeichnen lassen
+  function apply(state) {
+    const s = state.settings;
+    tracker.setInput({ camera: s.camera, mouth: s.mouth, mic: s.mic });
+    onState(state);
+  }
+  // Pegelanzeige im Dashboard
+  setInterval(() => tracker.micOn && sendCommand({ level: tracker.micDb }), 100);
   async function sync() {
     if (waiting) return;
     waiting = true;
@@ -30,7 +41,8 @@ export function connect(kind, tracker, onState) {
     const q = new URLSearchParams({
       kind,
       win,
-      camera: tracker.running ? "1" : "0",
+      camera: tracker.camera ? "1" : "0",
+      mic: tracker.micOn ? "1" : "0",
       face: tracker.faceSeen ? "1" : "0",
       fps: String(tracker.fps),
     });
@@ -41,7 +53,7 @@ export function connect(kind, tracker, onState) {
       // Nach einem Update mit den neuen Dateien weitermachen
       if (version && version !== state.version) return location.reload();
       version = state.version;
-      if (before === changes) onState(state);
+      if (before === changes) apply(state);
     } catch {
       // Server beendet oder startet neu, das Bild läuft einfach weiter
     } finally {
@@ -52,14 +64,14 @@ export function connect(kind, tracker, onState) {
   setInterval(sync, 1000);
   return async (values) => {
     changes++;
-    onState(await post("/api/settings", values));
+    apply(await post("/api/settings", values));
   };
 }
 
-// Hintergrund setzen. Bedienelemente verschwinden erst, wenn die Kamera läuft.
-export function applyBackground(name, cameraRunning) {
+// Hintergrund setzen. Bedienelemente verschwinden erst, wenn alles läuft.
+export function applyBackground(name, running) {
   const b = document.body.classList;
   b.toggle("green", name === "green");
   b.toggle("magenta", name === "magenta");
-  b.toggle("clean", name !== "dark" && cameraRunning);
+  b.toggle("clean", name !== "dark" && running);
 }

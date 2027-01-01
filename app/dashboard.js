@@ -1,4 +1,4 @@
-import { post, sendCommand } from "./link.js";
+import { post, sendCommand, onCommand } from "./link.js";
 import { createRig, parseSave } from "./rig2d.js";
 
 const $ = (id) => document.getElementById(id);
@@ -6,6 +6,7 @@ let models = [];
 let figures = [];
 let settings = null;
 let has3d = false;
+let micLive = false;
 let busy = 0; // laufende Änderungen, solange überschreibt die Abfrage nichts
 let wasOffline = false;
 let loadedVersion = null;
@@ -39,15 +40,17 @@ function show(state) {
   $("hands").checked = settings.hands;
   if (document.activeElement !== $("zoom") || !busy) $("zoom").value = settings.zoom;
   showZoom();
+  showInputs();
   if (changed) renderModels();
   if (figureChanged) renderFigures();
 
   has3d = state.windows.some((w) => w.kind === "3d");
-  const cam = state.windows.find((w) => w.camera);
+  const cam = state.windows.find((w) => w.camera || w.mic);
+  micLive = state.windows.some((w) => w.mic);
   $("live").classList.toggle("on", !!cam);
   $("live").textContent = cam
-    ? `Live, ${cam.fps} FPS${cam.face ? "" : ", kein Gesicht im Bild"}`
-    : state.windows.length ? "Fenster offen, Kamera noch aus" : "Avatar-Fenster ist zu";
+    ? `Live, ${cam.fps} FPS${!cam.camera ? ", nur Mikrofon" : cam.face ? "" : ", kein Gesicht im Bild"}`
+    : state.windows.length ? "Fenster offen, noch nicht gestartet" : "Avatar-Fenster ist zu";
 }
 
 async function poll() {
@@ -61,6 +64,7 @@ async function poll() {
       wasOffline = false;
       await loadModels();
       await loadFigures();
+      await loadProfiles();
       checkUpdate();
     }
   } catch {
@@ -75,6 +79,7 @@ async function change(changes) {
   busy++;
   try {
     const state = await post("/api/settings", changes);
+    sendCommand({ sync: true });
     say("message", "");
     if (busy === 1) show(state);
   } catch (err) {
@@ -102,6 +107,162 @@ $("hands").onchange = (e) => change({ hands: e.target.checked });
 const showZoom = () => ($("zoomOut").textContent = Math.round($("zoom").value * 100) + " %");
 $("zoom").oninput = showZoom;
 $("zoom").onchange = () => change({ zoom: Number($("zoom").value) });
+
+// ---------- Mund und 2D-Bewegung ----------
+
+const PRESETS = {
+  pngtuber: { bounce: 1, sway: 0.5, follow_x: 0, follow_y: 0, tilt: 0, talk_only: false },
+  head: { bounce: 0, sway: 0, follow_x: 1, follow_y: 1, tilt: 1, talk_only: false },
+  both: { bounce: 1, sway: 0.5, follow_x: 0.6, follow_y: 0.6, tilt: 0.6, talk_only: false },
+  off: { bounce: 0, sway: 0, follow_x: 0, follow_y: 0, tilt: 0, talk_only: false },
+};
+const fields = [...document.querySelectorAll("[data-setting]")];
+const DB_MIN = -70; // linkes Ende der Pegelanzeige, rechts ist 0 dB
+const dbToPercent = (db) => Math.min(100, Math.max(0, ((db - DB_MIN) / -DB_MIN) * 100));
+const threshold = () => -20 - $("mic").value * 40; // wie micThreshold in tracking.js
+
+function showField(f) {
+  const out = document.querySelector(`output[for="${f.id}"]`);
+  if (out) out.textContent = f.value === "0" && f.id !== "mic" ? "aus" : Math.round(f.value * 100) + " %";
+  if (f.id === "mic") $("threshold").style.left = dbToPercent(threshold()) + "%";
+}
+
+function showInputs() {
+  document.querySelector(`[name=mouth][value=${settings.mouth}]`).checked = true;
+  for (const f of fields) {
+    if (f.type === "checkbox") f.checked = settings[f.id];
+    else if (!f.matches(":active")) f.value = settings[f.id];
+    showField(f);
+  }
+  $("micBox").hidden = settings.mouth === "camera";
+  $("micNote").textContent = micLive
+    ? "Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben."
+    : "Der Pegel erscheint, sobald das Avatar-Fenster läuft und das Mikrofon erlaubt ist.";
+  if (!micLive) $("level").style.width = 0;
+  for (const b of document.querySelectorAll("[data-preset]")) {
+    const on = Object.entries(PRESETS[b.dataset.preset]).every(([k, v]) => settings[k] === v);
+    b.classList.toggle("primary", on);
+    b.setAttribute("aria-pressed", on);
+  }
+}
+
+for (const f of fields) {
+  f.oninput = () => showField(f);
+  f.onchange = () => {
+    // Ganz ohne Kamera und Mikrofon würde nichts mehr passieren
+    if (f.id === "camera" && !f.checked && settings.mouth === "camera") return change({ camera: false, mouth: "mic" });
+    change({ [f.id]: f.type === "checkbox" ? f.checked : Number(f.value) });
+  };
+}
+document.querySelectorAll("[name=mouth]").forEach((r) => (r.onchange = () =>
+  change(r.value === "mic" ? { mouth: "mic" } : { mouth: r.value, camera: true })));
+document.querySelectorAll("[data-preset]").forEach((b) => (b.onclick = () => change(PRESETS[b.dataset.preset])));
+onCommand((c) => {
+  if (typeof c.level !== "number") return;
+  if (!micLive && settings) {
+    micLive = true;
+    showInputs();
+  }
+  $("level").style.width = dbToPercent(c.level) + "%";
+  $("level").parentElement.classList.toggle("open", c.level >= threshold());
+});
+
+// ---------- Profile ----------
+
+function button(text, label, onclick, quiet) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.setAttribute("aria-label", label);
+  b.className = quiet ? "quiet" : "";
+  b.onclick = onclick;
+  return b;
+}
+
+async function loadProfiles() {
+  try {
+    const all = await request("/api/profiles");
+    $("profiles").replaceChildren(...Object.entries(all).map(([name, data]) => {
+      const li = document.createElement("li");
+      const b = document.createElement("b");
+      b.textContent = name;
+      li.append(
+        b,
+        button("Laden", `Profil ${name} laden`, () => useProfile(name)),
+        button("Als Datei", `Profil ${name} als Datei speichern`, () => saveFile(name, data), true),
+        button("Löschen", `Profil ${name} löschen`, () => dropProfile(name), true),
+      );
+      return li;
+    }));
+  } catch (err) {
+    say("profileMessage", "Profile lassen sich nicht laden: " + err.message, true);
+  }
+}
+
+async function useProfile(name) {
+  busy++;
+  try {
+    const state = await post("/api/profiles/load", { name });
+    sendCommand({ sync: true });
+    show(state);
+    say("profileMessage", state.missing.length
+      ? `„${name}“ ist geladen, aber ${state.missing.join(" und ")} fehlt auf diesem Rechner.`
+      : `„${name}“ ist geladen.`, state.missing.length > 0);
+  } catch (err) {
+    say("profileMessage", "Laden hat nicht geklappt: " + err.message, true);
+  } finally {
+    busy--;
+  }
+}
+
+function saveFile(name, data) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: "3d-avatar", name, settings: data }, null, 2)], { type: "application/json" }));
+  a.download = name.replace(/[^\wäöüÄÖÜß -]/g, "_") + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function dropProfile(name) {
+  if (!confirm(`Profil „${name}“ löschen?`)) return;
+  try {
+    await request("/api/profiles?id=" + encodeURIComponent(name), { method: "DELETE", headers: { "X-Avatar": "1" } });
+    say("profileMessage", `„${name}“ ist gelöscht.`);
+    loadProfiles();
+  } catch (err) {
+    say("profileMessage", "Löschen hat nicht geklappt: " + err.message, true);
+  }
+}
+
+$("profileForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $("profileName").value.trim();
+  try {
+    if (name in (await request("/api/profiles")) && !confirm(`„${name}“ gibt es schon. Überschreiben?`)) return;
+    await post("/api/profiles", { name });
+    $("profileName").value = "";
+    say("profileMessage", `„${name}“ ist gespeichert.`);
+    loadProfiles();
+  } catch (err) {
+    say("profileMessage", "Speichern hat nicht geklappt: " + err.message, true);
+  }
+};
+$("profileImport").onclick = () => $("profileFile").click();
+$("profileFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const data = file.size < 20000 ? JSON.parse(await file.text()) : null;
+    if (data?.app !== "3d-avatar" || typeof data.name !== "string") throw new Error("Das ist keine Profil-Datei vom 3D-Avatar.");
+    if (data.name in (await request("/api/profiles")) && !confirm(`„${data.name}“ gibt es schon. Überschreiben?`)) return;
+    await post("/api/profiles", { name: data.name, settings: data.settings });
+    await loadProfiles();
+    await useProfile(data.name.trim());
+  } catch (err) {
+    say("profileMessage", err instanceof SyntaxError ? "Das ist keine Profil-Datei vom 3D-Avatar." : err.message, true);
+  }
+};
 
 // ---------- Laufen und Emotes ----------
 
@@ -462,6 +623,7 @@ showOs(document.querySelector("[name=os]:checked").value);
 
 await loadModels();
 await loadFigures();
+await loadProfiles();
 await poll();
 setInterval(poll, 1000);
 checkUpdate();
