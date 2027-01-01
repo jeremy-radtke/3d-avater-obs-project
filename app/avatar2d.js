@@ -111,13 +111,17 @@ function render(now, m) {
 
   // Mund: jawOpen öffnet, smile lächelt
   const s = S.smile.v * (1 - m.on) + m.smile; // unter 0 zieht die Mundwinkel runter
-  const j = mix(S.jaw.v, m.jaw);
+  // O und U machen den Mund rund, E und I breit
+  const round = Math.min(1, S.mouthFunnel.v + S.mouthPucker.v);
+  const wide = Math.min(1, S.ee.v + S.ih.v);
+  const j = Math.max(S.jaw.v, m.jaw, round * 0.45, wide * 0.35);
+  const w = 22 * (1 + 0.2 * wide - 0.6 * round);
   mouthLine.setAttribute("d", `M136 ${212 - s * 8} Q160 ${212 + s * 14} 184 ${212 - s * 8}`);
-  mouthLine.setAttribute("opacity", String(1 - Math.min(j * 1.6, 1)));
+  mouthLine.setAttribute("opacity", String(1 - Math.min(j * (1.6 + 5 * round), 1)));
   if (j > 0.02) {
     mouthOpen.setAttribute(
       "d",
-      `M138 ${210 - s * 6} Q160 ${204 - s * 4} 182 ${210 - s * 6} Q180 ${210 + j * 22} 160 ${212 + j * 26} Q140 ${210 + j * 22} 138 ${210 - s * 6} Z`
+      `M${160 - w} ${210 - s * 6} Q160 ${204 - s * 4} ${160 + w} ${210 - s * 6} Q${158 + w} ${210 + j * 22} 160 ${212 + j * 26} Q${162 - w} ${210 + j * 22} ${160 - w} ${210 - s * 6} Z`
     );
     mouthOpen.setAttribute("visibility", "visible");
   } else {
@@ -140,7 +144,7 @@ function maybeDrawDebug(ts) {
     `jaw ${S.jaw.v.toFixed(2)} smile ${S.smile.v.toFixed(2)} blink L${S.blinkL.v.toFixed(2)} R${S.blinkR.v.toFixed(2)}\n` +
     `browIn ${S.browInnerUp.v.toFixed(2)} browOut L${S.browOuterL.v.toFixed(2)} R${S.browOuterR.v.toFixed(2)} down L${S.browDownL.v.toFixed(2)} R${S.browDownR.v.toFixed(2)}\n` +
     `Blick ${S.gazeX.v.toFixed(2)}/${S.gazeY.v.toFixed(2)}\n` +
-    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.5).toFixed(0)} dB | Mund ${S.jaw.v > 0.12 ? "offen" : "zu"}`;
+    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${S.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}`;
 }
 
 function setStatus(text) {

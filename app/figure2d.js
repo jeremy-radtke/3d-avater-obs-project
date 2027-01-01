@@ -55,7 +55,9 @@ export function createFigure(box, svg) {
       last = ts;
       if (!api.active) return;
       // Ein- und Ausschalten bei verschiedenen Werten, damit das Bild nicht flackert
-      talking = v.jaw.v > (talking ? 0.06 : 0.12);
+      // Stimme zählt direkt, damit auch I und U den Mund öffnen. Größer als sie ist jaw nur durch die Kamera.
+      const mouth = Math.max(v.voice.v * 0.55, v.jaw.v > v.voice.v ? v.jaw.v : 0);
+      talking = mouth > (talking ? 0.07 : 0.12);
       const blink = (blinkScale(v.blinkL.v) + blinkScale(v.blinkR.v)) / 2;
       closed = blink > (closed ? 0.4 : 0.65);
       const own = imgs["mood_" + mood.name] && "mood_" + mood.name;

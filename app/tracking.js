@@ -33,6 +33,10 @@ const ALPHA = {
   gazeY: 0.35,
   mouthPucker: 0.4,
   mouthFunnel: 0.4,
+  // Nur aus der Stimme: Mundformen für E und I, und wie laut gerade geredet wird
+  ee: 0.4,
+  ih: 0.4,
+  voice: 0.4,
 };
 const smooth = {};
 for (const k of Object.keys(ALPHA)) smooth[k] = { v: 0, a: ALPHA[k] };
@@ -94,6 +98,21 @@ sources.push(faceSource);
 export function addTrackingSource(fn) {
   sources.push(fn);
 }
+
+// Mundformen aus Lautstärke und Vokalen. Ist kein Vokal klar zu hören, geht der Mund einfach auf und zu.
+function mouthShapes(level, w) {
+  const k = level * 0.75;
+  const unclear = 1 - w.a - w.e - w.i - w.o - w.u;
+  return {
+    jaw: k * (unclear + w.a + 0.35 * w.e + 0.2 * w.i + 0.4 * w.o + 0.15 * w.u),
+    mouthFunnel: k * 0.9 * w.o,
+    mouthPucker: k * 1.1 * w.u,
+    ee: k * 1.1 * w.e,
+    ih: k * 1.1 * w.i,
+    voice: k,
+  };
+}
+const CAM = ["jaw", "mouthFunnel", "mouthPucker"]; // diese Werte liefert auch die Kamera
 
 function handleResults(res, state, video, ts) {
   let blend = null;
@@ -172,8 +191,8 @@ export function createTracker({ video, onUpdate }) {
     fpsFrames: 0,
     fpsTime: performance.now(),
     statusEl: null,
-    input: { camera: true, mouth: "camera", mic: 0.5 },
-    camJaw: 0,
+    input: { camera: true, mouth: "camera", mic: 0.7 },
+    cam: { jaw: 0, mouthFunnel: 0, mouthPucker: 0 }, // Mund laut Kamera, ohne Stimme
   };
   let busy = false;
   let failed = null;
@@ -201,7 +220,7 @@ export function createTracker({ video, onUpdate }) {
     video.srcObject = null;
     state.camera = false;
     state.faceSeen = false;
-    state.camJaw = 0;
+    for (const k of CAM) state.cam[k] = 0;
     for (const k of Object.keys(smooth)) smooth[k].v = 0;
   }
 
@@ -287,7 +306,7 @@ export function createTracker({ video, onUpdate }) {
       state.fpsFrames = 0;
       state.fpsTime = ts;
     }
-    smooth.jaw.v = state.camJaw;
+    for (const k of CAM) smooth[k].v = state.cam[k];
     if (state.camera && state.landmarker && video.readyState >= 2 && video.currentTime !== state.lastVideoTime) {
       state.lastVideoTime = video.currentTime;
       try {
@@ -296,14 +315,13 @@ export function createTracker({ video, onUpdate }) {
         setStatus("Tracking-Fehler: " + (err && err.message ? err.message : String(err)));
       }
     }
-    state.camJaw = smooth.jaw.v;
+    for (const k of CAM) state.cam[k] = smooth[k].v;
+    smooth.ee.v = smooth.ih.v = smooth.voice.v = 0;
     if (mic.on) {
       const level = mic.read(ts, micThreshold(state.input.mic));
-      if (state.input.mouth === "mic") {
-        smooth.jaw.v = level * 0.75;
-        smooth.mouthPucker.v = smooth.mouthFunnel.v = 0;
-      } else {
-        smooth.jaw.v = Math.max(state.camJaw, level * 0.75);
+      if (state.input.mouth !== "camera") {
+        // „Beides“: das Stärkere aus Kamera und Stimme gewinnt
+        for (const [k, v] of Object.entries(mouthShapes(level, mic.vowels))) smooth[k].v = state.input.mouth === "mic" ? v : Math.max(smooth[k].v, v);
       }
     }
     // Ohne Gesicht im Bild ab und zu von selbst blinzeln
@@ -336,6 +354,11 @@ export function createTracker({ video, onUpdate }) {
     },
     get micDb() {
       return mic.db;
+    },
+    // Für die Messwerte: der Vokal, der gerade am deutlichsten ist
+    get micVowel() {
+      const [v, share] = Object.entries(mic.vowels).sort((a, b) => b[1] - a[1])[0];
+      return share > 0.4 ? v.toUpperCase() : "-";
     },
     // Aktuelle Haltung zum Kalibrieren, nur mit Gesicht im Bild
     get pose() {

@@ -227,16 +227,22 @@ function applyTracking(m) {
   let aa = Math.max(v.jaw.v, canExpr("surprised") ? 0 : m.jaw);
   let ou = v.mouthPucker.v;
   let oh = v.mouthFunnel.v;
-  const sum = aa + ou + oh;
+  let ee = v.ee.v;
+  let ih = v.ih.v;
+  const sum = aa + ou + oh + ee + ih;
   if (sum > 1) {
     const f = 1 / sum;
     aa *= f;
     ou *= f;
     oh *= f;
+    ee *= f;
+    ih *= f;
   }
   setExpr("aa", aa);
   setExpr("ou", ou);
   setExpr("oh", oh);
+  setExpr("ee", ee);
+  setExpr("ih", ih);
 
   // Lächeln begrenzt, sonst kneift das Modell die Augen zu
   // Stimmungen etwas abschwächen, solange geredet wird, sonst verzieht sich der Mund
@@ -261,7 +267,7 @@ function maybeDrawDebug(ts) {
     `yaw ${(v.yaw.v * deg).toFixed(1)}° pitch ${(v.pitch.v * deg).toFixed(1)}° roll ${(v.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${v.jaw.v.toFixed(2)} smile ${v.smile.v.toFixed(2)} blink L${v.blinkL.v.toFixed(2)} R${v.blinkR.v.toFixed(2)}\n` +
     `Blick ${v.gazeX.v.toFixed(2)}/${v.gazeY.v.toFixed(2)}\n` +
-    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.5).toFixed(0)} dB | Mund ${v.jaw.v > 0.12 ? "offen" : "zu"}`;
+    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${v.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}`;
 }
 
 // Abstand, bei dem der ganze Körper mit etwas Luft zum Springen ins Bild passt
