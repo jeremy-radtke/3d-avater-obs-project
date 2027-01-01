@@ -34,6 +34,11 @@
 
   <p id="offline" class="banner" role="alert" hidden>Keine Verbindung zum Programm. Öffne den 3D-Avatar wieder per Doppelklick, diese Seite verbindet sich dann von selbst.</p>
 
+  <div id="updateBanner" class="banner info" hidden>
+    <p><b id="updateBannerTitle"></b> <a href="#update">Zum Update</a></p>
+    <details><summary>Was ist neu?</summary><div id="updateBannerNotes" class="notes"></div></details>
+  </div>
+
   <main>
     <section id="start" class="stage-card">
       <div class="preview" id="preview" data-bg="dark">
@@ -361,13 +366,26 @@
         <button id="updateApply" class="primary" type="button" hidden>Update installieren</button>
         <button id="updateCheck" type="button">Nach Updates suchen</button>
       </div>
+      <div id="updateNotes" class="notes"></div>
       <p class="note">Deine Modelle und Einstellungen bleiben bei einem Update erhalten.</p>
+      <details id="neuBox">
+        <summary>Patch Notes aller Versionen</summary>
+        <div id="neuList" class="notes"></div>
+      </details>
       <details id="logBox">
         <summary>Protokoll</summary>
         <pre id="log" tabindex="0"></pre>
       </details>
     </section>
   </main>
+
+  <dialog id="neuDialog" aria-labelledby="neuTitle">
+    <form method="dialog">
+      <h2 id="neuTitle">Neu</h2>
+      <div id="neuDialogNotes" class="notes"></div>
+      <div class="row"><button class="primary" type="submit">Verstanden</button></div>
+    </form>
+  </dialog>
 
   <dialog id="figureDialog" aria-labelledby="figureTitle">
     <form id="figureForm" method="dialog">

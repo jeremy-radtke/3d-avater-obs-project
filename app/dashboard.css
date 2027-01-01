@@ -82,6 +82,14 @@ button.quiet:hover { color: var(--ink); border-color: var(--line); }
 .dot { display: inline-block; width: 9px; height: 9px; margin-left: 6px; border-radius: 50%; background: var(--chroma); }
 
 .banner { padding: 12px 20px; background: var(--bad); color: var(--card); text-align: center; font-weight: 600; }
+.banner.info { background: var(--accent); color: var(--on-accent); }
+.banner.info a { color: inherit; }
+.banner.info details { max-width: 640px; margin: 4px auto 0; padding: 0; border: 0; background: none; font-weight: 400; }
+.banner.info .notes { max-height: 40vh; margin-top: 8px; overflow: auto; }
+.notes { display: grid; gap: 6px; max-width: 640px; margin: 0 auto; text-align: left; font-weight: 400; }
+.notes h3 { margin: 8px 0 0; font-size: 1rem; }
+.notes ul { margin: 0; padding-left: 20px; }
+.notes li { margin: 2px 0; }
 
 main { display: grid; gap: 56px; max-width: 1080px; margin: 0 auto; padding: 28px 20px 80px; }
 main > section { display: grid; gap: 16px; min-width: 0; }

@@ -48,7 +48,13 @@ PROFILES = DATA / "profile.json"
 REPO = "jeremy-radtke/3d-avater-obs-project"
 BRANCH = "main"
 RAW_URL = os.environ.get("AVATAR_RAW_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/VERSION")
+NEU_URL = os.environ.get("AVATAR_NEU_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/app/neu.json")
 ZIP_URL = os.environ.get("AVATAR_ZIP_URL", f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}")
+# Patch Notes aus dem Netz begrenzen: Größe, Anzahl, Länge
+MAX_NOTES_BYTES = 100_000
+MAX_NOTE_ENTRIES = 60
+MAX_NOTE_LINES = 8
+MAX_NOTE_LEN = 300
 # Nur das wird bei einem Update ersetzt
 # Neuere App-Dateien kommen mit, launcher.py steckt fest in der App
 MANAGED = ["app", "server.py", "start.command", "start.bat", "install.sh", "README.md", "VERSION"]
@@ -83,9 +89,10 @@ last_contact = time.monotonic()
 started = time.time()
 exit_code = 0
 httpd = None
-update_info = {"latest": None, "error": None}
+update_info = {"latest": None, "error": None, "notes": []}
 listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
 mood = "neutral"
+previous = None  # Version vor dem letzten Update
 obs_view = None  # Art und Bildgröße der zuletzt gesehenen OBS-Quelle
 hotkeys = {"run": 0, "failed": [], "error": None, "ready": False}
 
@@ -621,6 +628,30 @@ def as_tuple(v):
     return tuple(int(x) for x in v.split("."))
 
 
+def clean_notes(raw):
+    """Patch Notes aus dem Netz prüfen. Unbrauchbare Einträge fallen weg, der Rest bleibt."""
+    data = json.loads(raw) if len(raw) <= MAX_NOTES_BYTES else None
+    out = []
+    for item in data[:MAX_NOTE_ENTRIES] if isinstance(data, list) else []:
+        v, notes = (item.get("version"), item.get("notes")) if isinstance(item, dict) else (None, None)
+        if not isinstance(v, str) or not re.fullmatch(r"\d{1,5}(\.\d{1,5}){1,3}", v) or not isinstance(notes, list):
+            continue
+        lines = [n.strip()[:MAX_NOTE_LEN] for n in notes[:MAX_NOTE_LINES] if isinstance(n, str) and n.strip()]
+        if lines:
+            out.append({"version": v, "notes": lines})
+    return out
+
+
+def previous_version():
+    """Version vor dem letzten Update, steht in der Sicherung."""
+    try:
+        v = (DATA / "backup/VERSION").read_text(encoding="utf-8").strip()
+        as_tuple(v)
+        return v
+    except (OSError, UserError, ValueError):
+        return None
+
+
 def check_update():
     try:
         latest = curl(RAW_URL).decode("utf-8", "replace").strip()
@@ -628,15 +659,29 @@ def check_update():
         update_info.update(latest=latest, error=None)
     except UserError as e:
         update_info.update(latest=None, error=str(e))
+    try:
+        # Notizen der neuen Version von GitHub holen, wie VERSION. Klappt das nicht, geht das Update trotzdem.
+        update_info["notes"] = clean_notes(curl(NEU_URL, timeout=10)) if update_info["latest"] else []
+    except (UserError, ValueError, OSError, subprocess.SubprocessError):
+        update_info["notes"] = []
     return update_state()
 
 
 def update_state():
     latest = update_info["latest"]
+    notes = []
+    if latest:
+        try:
+            # Versionen als Zahlen vergleichen, nie als Text (sonst wäre 1.10 kleiner als 1.9)
+            cur, lat = as_tuple(version()), as_tuple(latest)
+            notes = [n for n in update_info.get("notes", []) if cur < as_tuple(n["version"]) <= lat]
+        except UserError:
+            notes = []
     return {
         "current": version(), "latest": latest, "error": update_info["error"],
         "available": bool(latest) and as_tuple(latest) > as_tuple(version()),
         "git": (ROOT / ".git").exists(),
+        "notes": notes,
     }
 
 
@@ -1189,6 +1234,7 @@ def state():
         return {
             "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
+            "previous": previous,
             "mood": mood, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
@@ -1301,7 +1347,7 @@ def stop_when_unused():
 
 
 def serve():
-    global httpd
+    global httpd, previous
     open_browser = "--no-browser" not in sys.argv
     for port in PORTS:
         try:
@@ -1325,6 +1371,7 @@ def serve():
         stopped.set()
 
     threading.Thread(target=run, daemon=True).start()
+    previous = previous_version()
     threading.Thread(target=check_update, daemon=True).start()
     start_hotkeys()
     if as_app:

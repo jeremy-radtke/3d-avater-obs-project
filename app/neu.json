@@ -1,0 +1,47 @@
+[
+  {
+    "version": "1.9.0",
+    "notes": [
+      "Patch Notes: Beim Update siehst du, was neu ist",
+      "Alle bisherigen Neuerungen stehen unter „Programm“"
+    ]
+  },
+  {
+    "version": "1.8.0",
+    "notes": [
+      "Avatar frei in der OBS-Szene platzieren: Position, Größe und Spiegeln",
+      "Mikrofon per „Einpegeln“ automatisch auf die eigene Stimme einstellen",
+      "Mundformen aus der Stimme besser erkannt"
+    ]
+  },
+  {
+    "version": "1.7.0",
+    "notes": [
+      "Kamera und Mikrofon im Dashboard auswählen",
+      "Ist das gewählte Gerät nicht angeschlossen, läuft das Standardgerät weiter"
+    ]
+  },
+  {
+    "version": "1.6.0",
+    "notes": [
+      "Vorschaubilder für alle 3D-Modelle und 2D-Figuren"
+    ]
+  },
+  {
+    "version": "1.5.0",
+    "notes": [
+      "Der Mund folgt beim Reden den Silben",
+      "A, E, I, O und U formen den Mund, erkannt aus deiner Stimme"
+    ]
+  },
+  {
+    "version": "1.4.0",
+    "notes": [
+      "Durchsichtiger Avatar in OBS, ohne Greenscreen und Zuschneiden",
+      "Stimmungen auf F1 bis F10 und frei belegbare Tasten",
+      "Kalibrieren, falls die Kamera schräg steht",
+      "Figuren aus veadotube (.veado) importieren",
+      "Für Tasten in Spielen die App einmal neu herunterladen"
+    ]
+  }
+]

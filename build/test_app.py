@@ -13,6 +13,13 @@ HEADERS = {"Origin": BASE, "X-Avatar": "1"}
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "VERSION"), encoding="utf-8") as f:
+    VERSION = f.read().strip()
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "neu.json"), encoding="utf-8") as f:
+    if json.load(f)[0]["version"] != VERSION:
+        sys.exit(f"FEHLER: In app/neu.json fehlen die Notizen für {VERSION}.")
+
+
 def call(path, post=False, data=None):
     req = urllib.request.Request(BASE + path, data=json.dumps(data or {}).encode() if post else None, headers=HEADERS if post else {})
     with opener.open(req, timeout=3) as r:
