@@ -6,6 +6,15 @@
   <title>3D-Avatar</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="dashboard.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.7.0/lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
 </head>
 <body>
   <header class="top">
@@ -29,6 +38,7 @@
     <section id="start" class="stage-card">
       <div class="preview" id="preview" data-bg="dark">
         <img id="previewImg" alt="" hidden />
+        <p id="previewPh" class="ph" hidden></p>
         <p id="live" class="live" role="status">Verbinde …</p>
       </div>
       <div class="panel">
@@ -348,7 +358,7 @@
 
   <template id="card">
     <li class="card">
-      <div class="thumb"><img alt="" loading="lazy" hidden /></div>
+      <div class="thumb"><img alt="" loading="lazy" hidden /><span class="ph" hidden></span></div>
       <div class="body">
         <h3></h3>
         <p class="meta"></p>

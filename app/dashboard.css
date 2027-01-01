@@ -98,6 +98,10 @@ main > section { display: grid; gap: 16px; min-width: 0; }
 .preview[data-bg="green"] { background: #00e04b; }
 .preview[data-bg="magenta"] { background: #f032e6; }
 .preview img { width: min(100%, 340px); aspect-ratio: 1; object-fit: cover; object-position: top; border-radius: 16px; }
+.preview img.fig { object-fit: contain; }
+.preview .ph { width: min(100%, 340px); padding: 24px; color: #fff; font-size: 1.5rem; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+.thumb { position: relative; }
+.thumb .ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; color: #fff; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
 .live { position: absolute; top: 16px; left: 16px; padding: 5px 12px; border-radius: 7px; background: #12202b; color: #fff; font-size: 0.9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .live.on::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--chroma); }
 .panel { display: grid; gap: 20px; align-content: center; padding: 32px; min-width: 0; }

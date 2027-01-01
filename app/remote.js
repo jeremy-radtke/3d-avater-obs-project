@@ -35,7 +35,7 @@ export function createRemote({ values, hands, onUpdate }) {
   let last = 0;
   let frames = 0;
   let since = 0;
-  const api = { values, faceSeen: false, running: true, camera: false, micOn: false, micDb: -100, fps: 0, setInput() {}, start() {} };
+  const api = { values, faceSeen: false, running: true, camera: false, micOn: false, micDb: -100, micVowel: "-", fps: 0, setInput() {}, start() {} };
 
   onCommand(({ track }) => {
     if (!track) return;
