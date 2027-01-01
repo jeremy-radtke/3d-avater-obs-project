@@ -397,6 +397,10 @@ export function createTracker({ video, onUpdate }) {
     get micOn() {
       return mic.on;
     },
+    // Ob gerade gesprochen wird: laut genug und klingt nach einem Vokal. Tippen und Klopfen zählen so nicht.
+    get speaking() {
+      return mic.on && mic.open > 0.1 && Object.values(mic.vowels).reduce((a, b) => a + b) > 0.4;
+    },
     get micDb() {
       return mic.db;
     },

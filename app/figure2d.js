@@ -50,7 +50,8 @@ export function createFigure(box, svg) {
 
     // m: Regler aus dem Dashboard, jeweils 0 (aus) bis 2 (stark)
     // mood: Stimmung, mit eigenem Bild oder wenigstens mit passender Kopfhaltung
-    update(v, ts, m, mood) {
+    // asleep: 0 wach bis 1 schläft, breath: ruhiges Atmen dabei
+    update(v, ts, m, mood, asleep = 0, breath = 0) {
       const dt = Math.min((ts - last) / 1000 || 0, 0.1);
       last = ts;
       if (!api.active) return;
@@ -60,9 +61,10 @@ export function createFigure(box, svg) {
       talking = mouth > (talking ? 0.07 : 0.12);
       const blink = (blinkScale(v.blinkL.v) + blinkScale(v.blinkR.v)) / 2;
       closed = blink > (closed ? 0.4 : 0.65);
+      const sleeping = asleep > 0.5 && !!imgs.afk;
       const own = imgs["mood_" + mood.name] && "mood_" + mood.name;
       const has = (end) => (own ? imgs[`${own}_${end}`] && `${own}_${end}` : imgs[end] && end);
-      const slot = (talking && closed && has("both")) || (talking && has("mouth")) || (closed && has("blink")) || own || "normal";
+      const slot = (sleeping && "afk") || (talking && closed && has("both")) || (talking && has("mouth")) || (closed && has("blink")) || own || "normal";
       if (rig) rig.draw(ts, talking, closed, m.bounce);
       for (const [k, img] of Object.entries(imgs)) img.classList.toggle("on", k === slot);
 
@@ -76,10 +78,10 @@ export function createFigure(box, svg) {
       // Kopf folgen, auf Wunsch nur beim Reden
       const gate = m.talk_only ? energy : 1;
       const x = v.yaw.v * 14 * m.follow_x * gate + swing * 1.2;
-      const pose = own ? 0 : 1;
+      const pose = own || sleeping ? 0 : 1;
       const y = v.pitch.v * 12 * m.follow_y * gate - hop * 4 + mood.pitch * 25 * pose;
       const turn = v.roll.v * 30 * m.tilt * gate + swing * 3.5 + mood.roll * 50 * pose;
-      const squash = (1 - hop) * energy * m.bounce * (rig ? 0 : 0.025);
+      const squash = (1 - hop) * energy * m.bounce * (rig ? 0 : 0.025) - breath * 0.012;
       box.style.transformOrigin = "50% 95%";
       box.style.transform = `translate(${x}%, ${y}%) rotate(${turn}deg) scale(${1 + squash}, ${1 - squash})`;
     },

@@ -5,6 +5,7 @@ import { createFigure } from "./figure2d.js";
 import { connect, applyBackground, onCommand, sendCommand, actionFor, run, tellReady, OBS } from "./link.js";
 import { createRemote, share, setReact } from "./remote.js";
 import { createMood } from "./mood.js";
+import { createWatch, createSleep, createZzz } from "./afk.js";
 import { createPlace } from "./place.js";
 import { power, setPower, createGate, createMeter } from "./power.js";
 
@@ -21,6 +22,8 @@ const pupilL = $("pupilL");
 const pupilR = $("pupilR");
 const lidL = $("lidL");
 const lidR = $("lidR");
+const eyes = [$("eyeL"), $("eyeR")];
+const asleep = $("asleep");
 const browL = $("browL");
 const browR = $("browR");
 const mouthLine = $("mouthLine");
@@ -42,6 +45,9 @@ const drawn = createMeter();
 const NO_HANDS = { left: null, right: null };
 let react = { mouth: true, head: true, hands: true, moods: true }; // einschränken geht nur auf der OBS-Seite
 const wrap = document.querySelector(".avatar-wrap");
+const sleep = createSleep();
+const zzz = createZzz(wrap);
+let afk = null;
 
 // Kamera, FaceLandmarker und Glättung kommen aus tracking.js (geteilt mit der VRM-Version)
 const tracker = (OBS ? createRemote : createTracker)({
@@ -50,33 +56,38 @@ const tracker = (OBS ? createRemote : createTracker)({
   hands: handTracker.hands,
   onUpdate: (ts) => {
     if (obsOpen) share(tracker, handTracker.hands, ts); // läuft immer, auch wenn dieses Fenster seltener zeichnet
+    watch?.(ts, settings, afk);
     if (!due(ts, power.draw)) return;
     drawn.hit(ts);
     const dt = Math.min((ts - lastTs) / 1000 || 0, 0.1);
-    const m = mood.update(dt);
+    const m = sleep.update(dt, mood.update(dt));
     if (OBS) {
       const { center, bottom, size, mirror } = place.update(dt);
       const width = (size * 320) / 340;
       Object.assign(wrap.style, { width: width + "px", left: center - width / 2 + "px", bottom: bottom + "px", transform: mirror ? "scaleX(-1)" : "" });
+      zzz.box.style.transform = mirror ? "scaleX(-1)" : ""; // sonst steht das Z falsch herum
     }
     maybeDrawDebug(ts);
     if (!document.hidden) {
-      render(ts, m);
-      figure.update(S, ts, settings, m);
+      const v = sleep.values(S);
+      render(ts, m, v);
+      figure.update(v, ts, settings, m, sleep.level, sleep.breath);
+      zzz.show(sleep.level);
     }
     // Gezeichnete Figuren haben eigene Arme im Bild, dort nur die Hände zeigen
-    drawArms(react.hands ? handTracker.hands : NO_HANDS, ts, dt, !figure.active);
+    drawArms(react.hands && !sleep.on ? handTracker.hands : NO_HANDS, ts, dt, !figure.active);
     lastTs = ts;
   },
 });
 const S = faceValues();
+const watch = OBS ? null : createWatch(tracker);
 
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
 
 const startMs = performance.now();
 
 const mix = (a, b) => Math.max(a, b);
-function render(now, m) {
+function render(now, m, S) {
   const t = (now - startMs) / 1000;
   const idle = !tracker.faceSeen;
   const yaw = S.yaw.v;
@@ -109,6 +120,10 @@ function render(now, m) {
   const bR = mix(blinkScale(S.blinkR.v), m.lidR);
   lidL.setAttribute("transform", `translate(0 ${bL * 44})`);
   lidR.setAttribute("transform", `translate(0 ${bR * 44})`);
+
+  // Im Schlaf werden aus den Augen geschwungene Linien
+  for (const e of eyes) e.setAttribute("opacity", String(1 - sleep.level));
+  asleep.setAttribute("opacity", String(sleep.level));
 
   // Brauen links/rechts einzeln: innen und außen heben (auch nach oben versetzen), browDown zieht runter
   const iu = mix(S.browInnerUp.v, m.browIn);
@@ -163,6 +178,17 @@ function maybeDrawDebug(ts) {
     `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${S.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}`;
 }
 
+// Beim Schlafen ruht die Stimmung, danach kommt sie zurück
+let currentMood = "neutral";
+function showMood() {
+  mood.set(react.moods && !afk ? currentMood : "neutral");
+}
+function setAfk(next) {
+  afk = next;
+  sleep.set(afk);
+  showMood();
+}
+
 function setStatus(text) {
   statusEl.textContent = text;
   statusEl.classList.remove("ok");
@@ -179,7 +205,8 @@ const change = connect("2d", tracker, (state) => {
   obsOpen = !OBS && state.obs > 0;
   setPower(settings.power, OBS, obsOpen);
   if (OBS) setReact((react = settings.react_2d));
-  mood.set(react.moods ? state.mood : "neutral");
+  currentMood = state.mood;
+  setAfk(state.afk);
   place.set(settings.place_2d);
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
@@ -210,7 +237,11 @@ window.addEventListener("keydown", (e) => {
 });
 
 onCommand((c) => {
-  if (c.mood && react.moods) mood.set(c.mood);
+  if (c.mood) {
+    currentMood = c.mood;
+    showMood();
+  }
+  if ("afk" in c) setAfk(c.afk);
   if (c.calibrate && !OBS) {
     const pose = tracker.pose;
     if (pose) save({ calibration: pose });

@@ -73,6 +73,7 @@ function show(state) {
 
   mood = state.mood;
   showMood();
+  showAfk(state.afk);
   showKeys(state.hotkeys);
   // Schon vor Version 1.12 angelegte Quellen zeigen fest 2D oder 3D
   const oldSource = state.obs > 0 && !state.obsScene;
@@ -560,6 +561,7 @@ $("uncalibrate").onclick = () => {
 const act = (action) => post("/api/command", { do: action }).then((r) => {
   mood = r.mood;
   showMood();
+  showAfk(r.afk);
 }).catch((err) => say("message", err.message, true));
 
 const IS_MAC = /Mac/.test(navigator.userAgent);
@@ -570,6 +572,7 @@ const ACTIONS = [
   ...[...document.querySelectorAll("[data-emote]")].map((b) => ["emote:" + b.dataset.emote, b.lastChild.textContent.trim()]),
   ["center", "Zur Mitte"],
   ["calibrate", "Kalibrieren"],
+  ["afk", "AFK an/aus"],
   ["show:3d", "OBS zeigt 3D"],
   ["show:2d", "OBS zeigt 2D"],
   ["show:both", "OBS zeigt beide"],
@@ -580,6 +583,7 @@ const DEFAULT_KEYS = Object.fromEntries([
   ...["wave", "cheer", "dance", "bow", "jump"].map((e, i) => ["emote:" + e, String(i + 1)]),
   ["center", "0"],
   ["calibrate", "9"],
+  ["afk", "8"],
 ]);
 
 function showMood() {
@@ -590,6 +594,29 @@ function showMood() {
   }
 }
 document.querySelectorAll("[data-mood]").forEach((b) => (b.onclick = () => act("mood:" + b.dataset.mood)));
+
+// AFK
+const seconds = (s) => (s < 60 ? `${s} Sekunden` : `${String(Math.round((s / 60) * 10) / 10).replace(".", ",")} ${s === 60 ? "Minute" : "Minuten"}`);
+function showAfk(afk) {
+  $("afk").classList.toggle("primary", !!afk);
+  $("afk").lastElementChild.textContent = afk ? "Aufwecken" : "Schlafen legen";
+  const ears = settings.mouth !== "camera";
+  $("afkState").textContent = !afk ? ""
+    : afk === "auto" ? "Schläft, weil niemand da ist."
+    : ears || settings.camera ? "Schläft, bis du redest oder aufweckst." : "Schläft, bis du aufweckst.";
+  $("afk_auto").checked = settings.afk_auto;
+  $("afkHow").textContent = ears && settings.camera ? "Wenn weder Gesicht noch Stimme da sind. Wacht auf, sobald eins davon zurück ist."
+    : ears ? "Ohne Kamera zählt nur deine Stimme. Wacht auf, sobald du redest."
+    : "Wenn kein Gesicht im Bild ist. Wacht auf, sobald du zurück bist.";
+  $("afkAfter").hidden = !settings.afk_auto;
+  if (!$("afk_after").matches(":active")) $("afk_after").value = settings.afk_after;
+  showAfter();
+}
+const showAfter = () => (document.querySelector("output[for=afk_after]").textContent = seconds(Number($("afk_after").value)));
+$("afk").onclick = () => act("afk");
+$("afk_auto").onchange = (e) => change({ afk_auto: e.target.checked });
+$("afk_after").oninput = showAfter;
+$("afk_after").onchange = (e) => change({ afk_after: Number(e.target.value) });
 
 for (const o of $("modifier").options) o.textContent = IS_MAC ? o.dataset.mac : o.dataset.win;
 $("fnNote").hidden = !IS_MAC;
@@ -612,7 +639,7 @@ $("keys").replaceChildren(...ACTIONS.map(([action, name]) => {
   label.append(name, select);
   return label;
 }));
-$("links").replaceChildren(...["mood:happy", "emote:wave", "show:both"].map((a) => {
+$("links").replaceChildren(...["mood:happy", "emote:wave", "afk", "show:both"].map((a) => {
   const li = document.createElement("li");
   const code = document.createElement("code");
   code.textContent = `${location.origin}/do/${a.replace(":", "/")}`;
@@ -987,12 +1014,13 @@ function renderFigures() {
     q("img").hidden = false;
     q(".can").remove();
     q(".license").remove();
-    const n = Object.keys(f.images).filter((k) => k !== "rig" && !k.startsWith("mood_")).length;
+    const n = Object.keys(f.images).filter((k) => k !== "rig" && k !== "afk" && !k.startsWith("mood_")).length;
     const moods = MOODS.filter(([m]) => f.images["mood_" + m]).length;
     q(".meta").textContent = f.builtin
       ? "Folgt Mund, Augen, Brauen und Kopf genau."
       : f.images.rig ? "Bewegte Ebenen aus PNGTuber Plus."
       : n === 1 ? "1 Bild, bewegt sich nur als Ganzes." : n + " Bilder, wechselt bei Mund und Augen.";
+    if (f.images.afk) q(".meta").textContent += " Mit AFK-Bild.";
     if (moods) q(".meta").textContent += moods === 1 ? " Dazu 1 Stimmung." : ` Dazu ${moods} Stimmungen.`;
     q(".moods").hidden = !!(f.builtin || f.images.rig);
     q(".moods").setAttribute("aria-label", `Bilder für Stimmungen von ${f.title}`);
@@ -1021,7 +1049,7 @@ async function loadFigures() {
 // Bilder für Stimmungen: jedes wird beim Auswählen sofort gespeichert
 let moodTarget = null;
 const STATE_ENDS = ["", "_mouth", "_blink", "_both"];
-const slotOf = (m, end) => (m === "neutral" ? end.slice(1) || "normal" : "mood_" + m + end);
+const slotOf = (m, end) => (m === "afk" ? "afk" + end : m === "neutral" ? end.slice(1) || "normal" : "mood_" + m + end);
 function openMoods(id, hint = "") {
   const f = figures.find((x) => x.id === id);
   if (!f) return;
@@ -1034,7 +1062,7 @@ function openMoods(id, hint = "") {
     const b = document.createElement("b");
     b.textContent = label;
     head.append(b);
-    if (filled(m)) {
+    if (m !== "afk" && filled(m)) {
       const input = Object.assign(document.createElement("input"), { value: names[m] || "", placeholder: "Eigener Name", maxLength: 40 });
       input.setAttribute("aria-label", `${label}: eigener Name`);
       input.onchange = () => stateRequest(id, { mood: m, name: input.value });
@@ -1055,7 +1083,7 @@ function openMoods(id, hint = "") {
       };
       head.append(input, select);
     }
-    li.append(head, ...[["", "Mund zu"], ["_mouth", "Mund offen"]].map(([end, text]) => {
+    li.append(head, ...(m === "afk" ? [["", "Schläft"]] : [["", "Mund zu"], ["_mouth", "Mund offen"]]).map(([end, text]) => {
       const slot = slotOf(m, end);
       const cell = document.createElement("div");
       const url = f.images[slot];
@@ -1074,7 +1102,7 @@ function openMoods(id, hint = "") {
     return li;
   };
   $("moodTitle").textContent = `Stimmungen für „${f.title}“`;
-  $("moodList").replaceChildren(...MOODS.map(row));
+  $("moodList").replaceChildren(...MOODS.map(row), row(["afk", "AFK"]));
   if (!$("moodDialog").open) {
     say("moodError", "", true);
     say("moodHint", hint);
