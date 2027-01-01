@@ -1,5 +1,6 @@
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import { createMic, openDevice, findDevice } from "./mic.js";
+import { createEmotion } from "./emotion.js";
 import { power, createGate, createMeter } from "./power.js";
 
 export const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
@@ -122,6 +123,7 @@ function mouthShapes(level, w) {
 const CAM = ["jaw", "mouthFunnel", "mouthPucker"]; // diese Werte liefert auch die Kamera
 
 function handleResults(res, state, video, ts) {
+  const before = lastResult;
   step = clamp((ts - lastResult) / 33.3, 0.5, 4);
   lastResult = ts;
   let blend = null;
@@ -132,6 +134,7 @@ function handleResults(res, state, video, ts) {
   if (res.facialTransformationMatrixes && res.facialTransformationMatrixes.length > 0) {
     m = res.facialTransformationMatrixes[0].data;
   }
+  const since = Math.min(0.5, (ts - before) / 1000);
   const g = (name) => (blend && blend.has(name) ? blend.get(name) : 0);
 
   state.faceSeen = !!m;
@@ -140,6 +143,10 @@ function handleResults(res, state, video, ts) {
     for (const k of Object.keys(smooth)) sm(k, 0, true);
   }
   for (const src of sources) src({ g, m, res, video, ts });
+  if (m) {
+    const turned = Math.abs(raw[0] - rest[0]) > 0.5 || Math.abs(raw[1] - rest[1]) > 0.4;
+    state.emotion.feed(g, since, turned, state.input.neutral, state.input.moodSense ?? 0.6);
+  } else state.emotion.lost(since);
 }
 
 async function createLandmarker() {
@@ -202,6 +209,7 @@ export function createTracker({ video, onUpdate }) {
     fpsTime: performance.now(),
     statusEl: null,
     input: { camera: true, mouth: "camera", mic: 0.7, camDevice: "", micDevice: "" },
+    emotion: createEmotion(),
     cam: { jaw: 0, mouthFunnel: 0, mouthPucker: 0 }, // Mund laut Kamera, ohne Stimme
   };
   let busy = false;
@@ -236,6 +244,7 @@ export function createTracker({ video, onUpdate }) {
     video.srcObject = null;
     state.camera = false;
     state.faceSeen = false;
+    state.emotion.reset();
     for (const k of CAM) state.cam[k] = 0;
     for (const k of Object.keys(smooth)) smooth[k].v = 0;
   }
@@ -409,6 +418,7 @@ export function createTracker({ video, onUpdate }) {
       const [v, share] = Object.entries(mic.vowels).sort((a, b) => b[1] - a[1])[0];
       return share > 0.4 ? v.toUpperCase() : "-";
     },
+    emotion: state.emotion,
     // Aktuelle Haltung zum Kalibrieren, nur mit Gesicht im Bild
     get pose() {
       return state.faceSeen ? raw.slice() : null;

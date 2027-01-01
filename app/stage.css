@@ -79,6 +79,14 @@ body.with-hands .avatar-wrap {
   visibility: visible;
 }
 
+/* Läuft im Takt mit: winziger Punkt in der Mitte, hinter dem sichtbaren Bild und fast durchsichtig */
+#figure img.warm {
+  visibility: visible;
+  z-index: -1;
+  opacity: 0.01;
+  clip-path: inset(calc(50% - 1px));
+}
+
 #avatar {
   overflow: visible;
   width: 100%;

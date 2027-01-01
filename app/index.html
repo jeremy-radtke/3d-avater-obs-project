@@ -195,6 +195,19 @@
         <p class="note">Geht in 3D und 2D. Dieselbe Stimmung nochmal schaltet zurück auf Neutral. Für eigene 2D-Figuren kannst du unter „2D-Figuren“ pro Stimmung ein Bild hinterlegen.</p>
       </div>
       <div class="box">
+        <label class="switch">
+          <input type="checkbox" id="auto_mood" role="switch" />
+          <span><b>Stimmung am Gesicht erkennen</b><small>Fröhlich, wütend, traurig und überrascht. Nur mit Kamera, ausgewertet wird auf diesem Rechner.</small></span>
+        </label>
+        <div id="autoBox" class="group">
+          <label class="slider" for="mood_sense"><span><b>Empfindlichkeit</b><output for="mood_sense"></output></span>
+            <input type="range" id="mood_sense" min="0" max="1" step="0.05" />
+          </label>
+          <p id="autoCal" class="message bad">Einmal oben bei „Gerade sitzen“ mit entspanntem Gesicht kalibrieren. Erst dann wird Wütend erkannt, und der Rest klappt besser.</p>
+          <p id="autoState" class="note" role="status"></p>
+        </div>
+      </div>
+      <div class="box">
         <h3>AFK</h3>
         <p class="note">Der Avatar schläft ein, solange du weg bist. Danach kommt deine Stimmung zurück.</p>
         <div class="row">
@@ -298,9 +311,9 @@
       <details>
         <summary>Welche 2D-Modelle gehen und warum kein Live2D?</summary>
         <ul>
-          <li><b>veadotube mini:</b> <code>.veado</code> und <code>.veadomini</code> ab Version 1.4. Mehrere Zustände landen auf den Stimmungen. Von animierten Bildern wird das erste genommen, Effekte und Tastenkürzel nicht.</li>
+          <li><b>veadotube mini:</b> <code>.veado</code> und <code>.veadomini</code> ab Version 1.4. Mehrere Zustände landen auf den Stimmungen. Animationen laufen mit, Effekte und Tastenkürzel werden nicht übernommen.</li>
           <li><b><a href="https://kaiakairos.itch.io/pngtuber-plus" target="_blank" rel="noopener">PNGTuber Plus</a>:</b> <code>.save</code> mit Wackeln und Nachziehen. Übernommen wird das erste Kostüm, ohne Tastenkürzel und Masken.</li>
-          <li><b>Eigene Bilder:</b> PNG oder WebP mit durchsichtigem Hintergrund, alle gleich groß und die Figur immer an derselben Stelle.</li>
+          <li><b>Eigene Bilder:</b> PNG oder WebP mit durchsichtigem Hintergrund, auch animiert (bis 300 Bilder und 20 MB), alle gleich groß und die Figur immer an derselben Stelle.</li>
           <li><b>Vier Zustände:</b> normal, Mund offen, Augen zu, Mund offen mit Augen zu. Fehlt eins, wird das normale Bild gezeigt.</li>
           <li><b>Fertige finden:</b> Auf <a href="https://booth.pm/en/search/pngtuber" target="_blank" rel="noopener">BOOTH</a> oder <a href="https://itch.io/game-assets/free/tag-pngtuber" target="_blank" rel="noopener">itch.io</a> nach „PNGTuber“ suchen und die Nutzungsregeln lesen.</li>
           <li><b>Live2D (<code>.moc3</code>):</b> geht nicht. Der Hersteller verlangt für Programme, die beliebige Modelle laden, eine eigene Genehmigung, auch von Privatpersonen.</li>

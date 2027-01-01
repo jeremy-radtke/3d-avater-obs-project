@@ -5,6 +5,7 @@ import { createFigure } from "./figure2d.js";
 import { connect, applyBackground, onCommand, sendCommand, actionFor, run, tellReady, OBS } from "./link.js";
 import { createRemote, share, setReact } from "./remote.js";
 import { createMood } from "./mood.js";
+import { createMoodReport } from "./emotion.js";
 import { createWatch, createSleep, createZzz } from "./afk.js";
 import { createPlace } from "./place.js";
 import { power, setPower, createGate, createMeter } from "./power.js";
@@ -48,6 +49,7 @@ const wrap = document.querySelector(".avatar-wrap");
 const sleep = createSleep();
 const zzz = createZzz(wrap);
 let afk = null;
+let faceMood = "neutral"; // was der Server als erkannt kennt
 
 // Kamera, FaceLandmarker und Glättung kommen aus tracking.js (geteilt mit der VRM-Version)
 const tracker = (OBS ? createRemote : createTracker)({
@@ -57,6 +59,7 @@ const tracker = (OBS ? createRemote : createTracker)({
   onUpdate: (ts) => {
     if (obsOpen) share(tracker, handTracker.hands, ts); // läuft immer, auch wenn dieses Fenster seltener zeichnet
     watch?.(ts, settings, afk);
+    report?.(ts, settings, faceMood);
     if (!due(ts, power.draw)) return;
     drawn.hit(ts);
     const dt = Math.min((ts - lastTs) / 1000 || 0, 0.1);
@@ -81,6 +84,7 @@ const tracker = (OBS ? createRemote : createTracker)({
 });
 const S = faceValues();
 const watch = OBS ? null : createWatch(tracker);
+const report = OBS ? null : createMoodReport(tracker);
 
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
 
@@ -175,7 +179,8 @@ function maybeDrawDebug(ts) {
     `jaw ${S.jaw.v.toFixed(2)} smile ${S.smile.v.toFixed(2)} blink L${S.blinkL.v.toFixed(2)} R${S.blinkR.v.toFixed(2)}\n` +
     `browIn ${S.browInnerUp.v.toFixed(2)} browOut L${S.browOuterL.v.toFixed(2)} R${S.browOuterR.v.toFixed(2)} down L${S.browDownL.v.toFixed(2)} R${S.browDownR.v.toFixed(2)}\n` +
     `Blick ${S.gazeX.v.toFixed(2)}/${S.gazeY.v.toFixed(2)}\n` +
-    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${S.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}`;
+    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${S.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}` +
+    (tracker.emotion ? `\nMiene ${tracker.emotion.name} | ${Object.entries(tracker.emotion.scores).map(([m, v]) => `${m} ${v.toFixed(2)}`).join(" ")} | ab ${(0.75 - 0.5 * (settings.mood_sense ?? 0.6)).toFixed(2)}${settings.neutral_face?.length ? "" : " | nicht kalibriert"}` : "");
 }
 
 // Beim Schlafen ruht die Stimmung, danach kommt sie zurück
@@ -206,13 +211,14 @@ const change = connect("2d", tracker, (state) => {
   setPower(settings.power, OBS, obsOpen);
   if (OBS) setReact((react = settings.react_2d));
   currentMood = state.mood;
+  faceMood = state.faceMood;
   setAfk(state.afk);
   place.set(settings.place_2d);
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
   document.body.style.setProperty("--zoom", settings.zoom);
   figure.show(settings.figure, state.figureImages);
-  if (OBS) Promise.allSettled([...document.images].map((i) => i.decode())).then(() => tellReady("2d"));
+  if (OBS) figure.ready.then(() => tellReady("2d"));
   if (OBS) handTracker.enabled = settings.hands && react.hands;
   else if (settings.hands !== handTracker.enabled) {
     handTracker.toggle().catch(() => {
@@ -244,7 +250,7 @@ onCommand((c) => {
   if ("afk" in c) setAfk(c.afk);
   if (c.calibrate && !OBS) {
     const pose = tracker.pose;
-    if (pose) save({ calibration: pose });
+    if (pose) save({ calibration: pose, neutral_face: tracker.emotion.neutral });
     sendCommand({ calibrated: !!pose });
   }
 });

@@ -39,7 +39,7 @@ KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
 DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
                 **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9", "afk": "8"}
 # Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
-OWN = ("keys", "global_keys", "modifier", "calibration", "cam_device", "mic_device", "power")
+OWN = ("keys", "global_keys", "modifier", "calibration", "neutral_face", "cam_device", "mic_device", "power")
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
 SLOTS = ("normal", "mouth", "blink", "both", "rig", "afk",  # rig: bewegte Ebenen aus PNGTuber Plus
          *(f"mood_{m}{end}" for m in MOODS[1:] for end in ("", "_mouth", "_blink", "_both")))
@@ -66,6 +66,8 @@ PORTS = [int(os.environ["AVATAR_PORT"])] if os.environ.get("AVATAR_PORT") else r
 MAX_MODEL = 300 * 1024 * 1024
 MAX_IMAGE = 20 * 1024 * 1024
 MAX_RIG = 100 * 1024 * 1024
+MAX_FRAMES = 300  # pro Animation, app/veado.js hat dieselben Grenzen
+MAX_FRAME_PIXELS = 300_000_000  # Breite mal Höhe mal Bilder
 RESTART = 42
 DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait",
             # Mund und Eingabe
@@ -84,9 +86,11 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "afk_auto": False, "afk_after": 30.0,
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
             "calibration": [0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stimmung am Gesicht erkennen, und die Ruhemiene dazu (Reihenfolge wie in app/emotion.js)
+            "auto_mood": False, "mood_sense": 0.6, "neutral_face": [],
             # Tasten, global gelten sie mit Zusatztaste auch in anderen Programmen
             "keys": DEFAULT_KEYS, "global_keys": False, "modifier": "ctrl+shift"}
-RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2), "afk_after": (10, 600)}
+RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2), "afk_after": (10, 600), "mood_sense": (0, 1)}
 
 lock = threading.RLock()
 figure_lock = threading.RLock()
@@ -101,7 +105,8 @@ exit_code = 0
 httpd = None
 update_info = {"latest": None, "error": None, "notes": []}
 listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
-mood = "neutral"
+mood = "neutral"  # von Hand gewählt, hat Vorrang
+face_mood = "neutral"  # am Gesicht erkannt
 afk = None  # "auto" oder "manual", solange der Avatar schläft
 previous = None  # Version vor dem letzten Update
 obs_view = None  # Bildgröße der zuletzt gesehenen OBS-Quelle
@@ -166,6 +171,9 @@ def clean_settings(s):
     cal = s.get("calibration")
     if isinstance(cal, list) and len(cal) == 5 and all(isinstance(x, (int, float)) and abs(x) <= 1.5 for x in cal):
         out["calibration"] = [round(float(x), 4) for x in cal]
+    face = s.get("neutral_face")
+    if isinstance(face, list) and len(face) == 11 and all(isinstance(x, (int, float)) and 0 <= x <= 1 for x in face):
+        out["neutral_face"] = [round(float(x), 3) for x in face]
     if isinstance(s.get("keys"), dict):
         out["keys"], used = {}, set()
         free = {a: k for a, k in DEFAULT_KEYS.items() if k not in s["keys"].values()}
@@ -174,7 +182,7 @@ def clean_settings(s):
             key = s["keys"][action] if action in s["keys"] else free.get(action)
             out["keys"][action] = key if key in KEYS and key not in used else None
             used.add(out["keys"][action])
-    for key in ("hands", "camera", "talk_only", "global_keys", "afk_auto"):
+    for key in ("hands", "camera", "talk_only", "global_keys", "afk_auto", "auto_mood"):
         if isinstance(s.get(key), bool):
             out[key] = s[key]
     for key, (low, high) in RANGES.items():
@@ -196,6 +204,8 @@ def write_settings(changes):
         save_json(SETTINGS, settings)
     if afk == "auto" and not settings["afk_auto"]:
         set_afk(None)
+    if not settings["auto_mood"]:
+        set_face_mood("neutral")
 
 
 def save_json(path, data):
@@ -248,6 +258,18 @@ def broadcast(data, track=False):
             listener.put(body, track)
 
 
+def shown_mood():
+    return face_mood if mood == "neutral" else mood
+
+
+def set_face_mood(name):
+    global face_mood
+    before = shown_mood()
+    face_mood = name
+    if shown_mood() != before:
+        broadcast({"mood": shown_mood()})
+
+
 def set_afk(kind):
     global afk
     with lock:
@@ -266,7 +288,7 @@ def run_action(action):
     if kind == "mood":
         # Dieselbe Stimmung nochmal schaltet zurück auf neutral
         mood = "neutral" if mood == name else name
-        broadcast({"mood": mood})
+        broadcast({"mood": shown_mood()})
     elif kind == "emote":
         broadcast({"emote": name})
     elif kind == "afk":
@@ -653,6 +675,53 @@ def image_type(head):
     return None
 
 
+def animation(body):
+    """Animiertes PNG oder WebP: (Bilder, Wiederholungen, Breite, Höhe), sonst None. 0 Wiederholungen heißt endlos."""
+    frames = loops = width = height = 0
+    try:
+        if body.startswith(b"\x89PNG"):
+            width, height = struct.unpack(">II", body[16:24])
+            at = 8
+            while at + 12 <= len(body):
+                size, kind = struct.unpack(">I4s", body[at:at + 8])
+                if kind == b"acTL":
+                    frames, loops = struct.unpack(">II", body[at + 8:at + 16])
+                if kind in (b"acTL", b"IDAT"):  # steht immer vor den Bilddaten
+                    break
+                at += 12 + size
+        elif image_type(body[:12]) == "image/webp" and body[12:16] == b"VP8X":
+            width, height = (1 + int.from_bytes(body[i:i + 3], "little") for i in (24, 27))
+            at = 12
+            while at + 8 <= len(body):
+                kind, size = struct.unpack("<4sI", body[at:at + 8])
+                if kind == b"ANIM":
+                    loops = int.from_bytes(body[at + 12:at + 14], "little")
+                frames += kind == b"ANMF"
+                at += 8 + size + size % 2
+    except struct.error:
+        return None
+    return (frames, loops, width, height) if frames > 1 else None
+
+
+def check_animation(body):
+    found = animation(body)
+    if found and (found[0] > MAX_FRAMES or found[0] * found[2] * found[3] > MAX_FRAME_PIXELS):
+        raise UserError(f"Die Animation ist zu groß: {found[0]} Bilder mit {found[2]} x {found[3]} Pixeln. "
+                        f"Höchstens {MAX_FRAMES} Bilder, bei dieser Größe {min(MAX_FRAMES, MAX_FRAME_PIXELS // (found[2] * found[3] or 1))}.")
+
+
+loop_cache = {}
+
+
+def loop_mark(path):
+    """Zusatz für die Bildadresse: &anim=loop läuft endlos, &anim=once hört von selbst auf."""
+    key = (str(path), path.stat().st_mtime_ns)
+    if key not in loop_cache:
+        found = animation(path.read_bytes())
+        loop_cache[key] = "" if not found else "&anim=once" if found[1] else "&anim=loop"
+    return loop_cache[key]
+
+
 MOOD_WORDS = {
     "neutral": "neutral normal idle default base", "happy": "happy grin smile joy laugh excited fröhlich glücklich",
     "angry": "angry grumpy mad rage annoyed wütend sauer", "sad": "sad worried cry upset traurig",
@@ -701,6 +770,7 @@ def read_veadomini(data):
                     continue
                 body = z.read(item)
                 if image_type(body[:12]):
+                    check_animation(body)
                     found[folder][slot] = body
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error):
         raise UserError("Die Datei ist beschädigt.")
@@ -716,7 +786,7 @@ def figure_images(figure_id):
         return {}
     with figure_lock:
         return {
-            slot: f"/api/figure-image?id={quote(figure_id, safe='')}&slot={slot}&v={(path / slot).stat().st_mtime_ns}"
+            slot: f"/api/figure-image?id={quote(figure_id, safe='')}&slot={slot}&v={(path / slot).stat().st_mtime_ns}{"" if slot == "rig" else loop_mark(path / slot)}"
             for slot in SLOTS if (path / slot).is_file()
         }
 
@@ -980,7 +1050,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply({"error": "Nicht erlaubt."}, 403)
         try:
             run_action(path.strip("/").replace("/", ":"))
-            self.reply({"ok": True, "mood": mood, "afk": afk})
+            self.reply({"ok": True, "mood": shown_mood(), "afk": afk})
         except UserError as e:
             self.reply({"error": str(e)}, 404)
 
@@ -1098,6 +1168,11 @@ class Handler(SimpleHTTPRequestHandler):
                 raise UserError("Ungültige Anfrage.")
             # nr sortiert überholte Anfragen aus, sonst läuft die Figur nach dem Loslassen weiter
             broadcast({"move": m, "run": data.get("run") is True, "from": str(data.get("from"))[:40], "nr": int(data.get("nr", 0))})
+        elif "face_mood" in data:  # das Avatar-Fenster meldet die erkannte Stimmung
+            if data["face_mood"] not in MOODS:
+                raise UserError("Ungültige Anfrage.")
+            if settings["auto_mood"]:
+                set_face_mood(data["face_mood"])
         elif "afk" in data:  # das Avatar-Fenster meldet, ob jemand da ist
             if data["afk"] is not True:
                 set_afk(None)
@@ -1105,7 +1180,7 @@ class Handler(SimpleHTTPRequestHandler):
                 set_afk("auto")
         else:
             run_action(str(data.get("do")))
-        return {"mood": mood, "afk": afk}
+        return {"mood": shown_mood(), "moodByHand": mood != "neutral", "afk": afk}
 
     def post_track(self):
         size = int(self.headers.get("Content-Length") or 0)
@@ -1241,6 +1316,8 @@ class Handler(SimpleHTTPRequestHandler):
                 raise UserError("Ungültige Anfrage.")
         elif not image_type(body[:12]):
             raise UserError("Bitte PNG oder WebP mit durchsichtigem Hintergrund nehmen.")
+        else:
+            check_animation(body)
         with lock:
             if "id" in query:
                 path = figure_dir(query["id"])
@@ -1277,6 +1354,8 @@ class Handler(SimpleHTTPRequestHandler):
                 images = {k: base64.b64decode(v, validate=True) for k, v in s["images"].items() if k in ("normal", "mouth", "blink", "both")}
                 if "normal" not in images or any(image_type(i[:12]) is None or len(i) > MAX_IMAGE for i in images.values()):
                     raise UserError("In der Datei sind keine passenden Bilder.")
+                for i in images.values():
+                    check_animation(i)
                 states.append((str(s["name"])[:60], images))
             if not states:
                 raise UserError("In der Datei sind keine passenden Bilder.")
@@ -1386,6 +1465,8 @@ def state():
     with lock:
         for key in [k for k, w in windows.items() if time.time() - w["seen"] > 5]:
             log(f"{windows.pop(key)['kind'].upper()}-Fenster geschlossen")
+        if face_mood != "neutral" and not any(w["camera"] for w in windows.values()):
+            set_face_mood("neutral")  # Fenster zu, niemand erkennt mehr etwas
         if not model_path(settings["model"]):
             settings["model"] = DEFAULTS["model"]
         if not figure_dir(settings["figure"]):
@@ -1397,7 +1478,7 @@ def state():
             "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
             "previous": previous,
-            "mood": mood, "afk": afk, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
+            "mood": shown_mood(), "moodByHand": mood != "neutral", "faceMood": face_mood, "afk": afk, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
             "obsScene": any(x.kind == "scene" for x in listeners), "obsKinds": sorted({x.kind for x in listeners if x.obs and x.kind in ("2d", "3d")}),
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],

@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.14.0",
+    "notes": [
+      "Stimmung am Gesicht erkennen: fröhlich, wütend, traurig und überrascht. Ab Werk aus, unter „Stimmungen und Tasten“",
+      "Dafür einmal neu kalibrieren, mit entspanntem Gesicht",
+      "Animierte PNG-Figuren: aus .veado, als animiertes PNG oder WebP",
+      "Schon importierte .veado-Figuren für Animationen einmal neu importieren"
+    ]
+  },
+  {
     "version": "1.13.0",
     "notes": [
       "AFK: Der Avatar schläft ein, wenn du weg bist, und wacht auf, wenn du zurückkommst",
