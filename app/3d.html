@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Avatar 3D</title>
+  <link rel="stylesheet" href="stage.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.7.0/lib/three-vrm.module.min.js",
+        "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14"
+      }
+    }
+  </script>
+</head>
+<body class="vrm">
+  <div id="scene-wrap"></div>
+  <video id="cam" playsinline muted></video>
+  <div class="controls">
+    <button id="startBtn" type="button">Kamera starten</button>
+    <p id="status" role="status"></p>
+    <p class="hint">Tasten: G Greenscreen, H Hände, V Kamerabild, D Messwerte</p>
+  </div>
+  <div id="debug" class="hidden"></div>
+  <script type="module" src="avatar3d.js"></script>
+</body>
+</html>

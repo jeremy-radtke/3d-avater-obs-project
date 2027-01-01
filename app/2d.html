@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Avatar 2D</title>
+  <link rel="stylesheet" href="stage.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main class="stage">
+    <div class="avatar-wrap">
+      <svg id="avatar" viewBox="0 0 320 340" role="img" aria-label="Comic-Avatar, der dem Gesicht folgt">
+        <defs>
+          <clipPath id="clipL"><ellipse cx="130" cy="150" rx="17" ry="20" /></clipPath>
+          <clipPath id="clipR"><ellipse cx="190" cy="150" rx="17" ry="20" /></clipPath>
+        </defs>
+
+        <g id="shoulders">
+          <path d="M52 340 C58 292 104 268 160 268 C216 268 262 292 268 340 Z"
+                fill="#3f6df0" stroke="#20242e" stroke-width="6" stroke-linejoin="round" />
+          <path d="M140 225 h40 v55 c0 14 -9 22 -20 22 c-11 0 -20 -8 -20 -22 Z"
+                fill="#f0b183" stroke="#20242e" stroke-width="6" />
+        </g>
+
+        <g id="headG">
+          <circle cx="82" cy="158" r="15" fill="#ffcf9e" stroke="#20242e" stroke-width="6" />
+          <circle cx="238" cy="158" r="15" fill="#ffcf9e" stroke="#20242e" stroke-width="6" />
+          <ellipse cx="160" cy="150" rx="76" ry="86" fill="#ffcf9e" stroke="#20242e" stroke-width="6" />
+
+          <g id="hairG">
+            <path d="M70 152 C60 72 106 38 160 38 C214 38 260 72 250 152
+                     C250 116 232 98 216 106 C220 80 198 64 160 66
+                     C122 64 100 80 104 106 C88 98 70 116 70 152 Z"
+                  fill="#6b4226" stroke="#20242e" stroke-width="6" stroke-linejoin="round" />
+          </g>
+
+          <g id="featuresG">
+            <g id="browL"><rect x="106" y="106" width="38" height="9" rx="4.5" fill="#6b4226" stroke="#20242e" stroke-width="4" /></g>
+            <g id="browR"><rect x="176" y="106" width="38" height="9" rx="4.5" fill="#6b4226" stroke="#20242e" stroke-width="4" /></g>
+
+            <g id="eyeL">
+              <ellipse cx="130" cy="150" rx="17" ry="20" fill="#ffffff" stroke="#20242e" stroke-width="5" />
+              <g clip-path="url(#clipL)">
+                <g id="pupilL">
+                  <circle cx="130" cy="150" r="9" fill="#3b82f6" />
+                  <circle cx="130" cy="150" r="4.5" fill="#20242e" />
+                  <circle cx="133.5" cy="146" r="2.2" fill="#ffffff" />
+                </g>
+                <rect id="lidL" x="108" y="82" width="44" height="46" fill="#ffcf9e" />
+              </g>
+            </g>
+
+            <g id="eyeR">
+              <ellipse cx="190" cy="150" rx="17" ry="20" fill="#ffffff" stroke="#20242e" stroke-width="5" />
+              <g clip-path="url(#clipR)">
+                <g id="pupilR">
+                  <circle cx="190" cy="150" r="9" fill="#3b82f6" />
+                  <circle cx="190" cy="150" r="4.5" fill="#20242e" />
+                  <circle cx="193.5" cy="146" r="2.2" fill="#ffffff" />
+                </g>
+                <rect id="lidR" x="168" y="82" width="44" height="46" fill="#ffcf9e" />
+              </g>
+            </g>
+
+            <circle id="blushL" cx="108" cy="184" r="8" fill="#ff9d9d" opacity="0" />
+            <circle id="blushR" cx="212" cy="184" r="8" fill="#ff9d9d" opacity="0" />
+
+            <g id="mouthG">
+              <path id="mouthOpen" d="" fill="#8e2f3c" stroke="#20242e" stroke-width="5"
+                    stroke-linejoin="round" visibility="hidden" />
+              <path id="mouthLine" d="M136 212 Q160 212 184 212" fill="none"
+                    stroke="#20242e" stroke-width="5" stroke-linecap="round" />
+            </g>
+          </g>
+        </g>
+      </svg>
+    </div>
+
+    <video id="cam" playsinline muted></video>
+
+    <div class="controls">
+      <button id="startBtn" type="button">Kamera starten</button>
+      <p id="status" role="status"></p>
+    </div>
+
+    <p class="hint">Tasten: G Greenscreen, V Kamerabild, D Messwerte</p>
+  </main>
+
+  <div id="debug" class="hidden"></div>
+
+  <script type="module" src="avatar2d.js"></script>
+</body>
+</html>

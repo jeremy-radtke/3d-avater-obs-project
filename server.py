@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""3D-Avatar: lokaler Webserver, Terminal-Anzeige und Updater.
+
+Nur Python-Standardbibliothek, ab Python 3.9. Läuft ausschließlich auf 127.0.0.1.
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+import webbrowser
+import zipfile
+from collections import deque
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parent
+APP = ROOT / "app"
+DATA = ROOT / "data"  # eigene Modelle und Einstellungen, bleibt bei Updates erhalten
+USER_MODELS = DATA / "models"
+SETTINGS = DATA / "settings.json"
+
+REPO = "jeremy-radtke/3d-avater-obs-project"
+BRANCH = "main"
+RAW_URL = os.environ.get("AVATAR_RAW_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/VERSION")
+ZIP_URL = os.environ.get("AVATAR_ZIP_URL", f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}")
+# Nur das wird bei einem Update ersetzt
+MANAGED = ["app", "server.py", "start.command", "start.bat", "install.sh", "README.md", "VERSION"]
+
+PORTS = range(8420, 8430)
+MAX_MODEL = 300 * 1024 * 1024
+RESTART = 42
+DEFAULTS = {"model": "builtin/test.vrm", "background": "dark", "hands": False, "zoom": 1.0}
+
+lock = threading.RLock()
+update_lock = threading.Lock()
+log_lines = deque(maxlen=200)
+windows = {}  # offene Avatar-Fenster
+plain_output = not sys.stdout.isatty()
+started = time.time()
+exit_code = 0
+httpd = None
+update_info = {"latest": None, "error": None}
+
+
+class UserError(Exception):
+    """Fehler, dessen Text direkt angezeigt werden darf."""
+
+
+def log(text):
+    line = f"{time.strftime('%H:%M:%S')}  {text}"
+    log_lines.append(line)
+    if plain_output:
+        print(line, flush=True)
+
+
+def version():
+    return (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+
+
+# ---------- Einstellungen ----------
+
+def read_settings():
+    try:
+        saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    return clean_settings({**DEFAULTS, **(saved if isinstance(saved, dict) else {})})
+
+
+def clean_settings(s):
+    out = dict(DEFAULTS)
+    if isinstance(s.get("model"), str) and model_path(s["model"]):
+        out["model"] = s["model"]
+    if s.get("background") in ("dark", "green", "magenta"):
+        out["background"] = s["background"]
+    out["hands"] = bool(s.get("hands"))
+    try:
+        out["zoom"] = min(1.8, max(0.6, float(s.get("zoom", 1.0))))
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def write_settings(changes):
+    with lock:
+        merged = clean_settings({**settings, **{k: v for k, v in changes.items() if k in DEFAULTS}})
+        settings.update(merged)
+        DATA.mkdir(exist_ok=True)
+        tmp = SETTINGS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        os.replace(tmp, SETTINGS)
+
+
+# ---------- Modelle ----------
+
+def model_path(model_id):
+    kind, _, name = model_id.partition("/")
+    base = {"builtin": APP / "models", "user": USER_MODELS}.get(kind)
+    if not base or not name or name != Path(name).name or "\\" in name or not name.lower().endswith(".vrm"):
+        return None
+    path = base / name
+    return path if path.is_file() else None
+
+
+def read_glb(path):
+    with open(path, "rb") as f:
+        head = f.read(20)
+        if len(head) < 20 or head[:4] != b"glTF" or head[16:20] != b"JSON":
+            raise UserError("Das ist keine gültige VRM-Datei.")
+        size = struct.unpack("<I", head[12:16])[0]
+        if size > 64 * 1024 * 1024:
+            raise UserError("Die VRM-Datei ist ungewöhnlich aufgebaut.")
+        try:
+            doc = json.loads(f.read(size))
+        except ValueError:
+            raise UserError("Die VRM-Datei ist beschädigt.")
+    return doc, 20 + size + 8
+
+
+def vrm_info(path):
+    doc, _ = read_glb(path)
+    ext = doc.get("extensions", {})
+    if "VRMC_vrm" in ext:
+        v = ext["VRMC_vrm"]
+        meta = v.get("meta", {})
+        names = set(v.get("expressions", {}).get("preset", {}))
+        bones = set(v.get("humanoid", {}).get("humanBones", {}))
+        commercial = meta.get("commercialUsage", "personalNonProfit")
+        info = {
+            "vrm": "1.0",
+            "title": meta.get("name"),
+            "author": ", ".join(map(str, meta.get("authors", []))),
+            "use": {"everyone": "für alle", "onlySeparatelyLicensedPerson": "nur mit Extra-Lizenz"}.get(
+                meta.get("avatarPermission"), "nur für den Ersteller"),
+            "commercial": commercial == "corporation" or commercial == "personalProfit",
+            "credit": meta.get("creditNotation", "required") == "required",
+            "image": meta.get("thumbnailImage"),
+            "blink": {"blinkLeft", "blinkRight"} <= names,
+        }
+    elif "VRM" in ext:
+        v = ext["VRM"]
+        meta = v.get("meta", {})
+        names = {g.get("presetName") for g in v.get("blendShapeMaster", {}).get("blendShapeGroups", [])}
+        bones = {b.get("bone") for b in v.get("humanoid", {}).get("humanBones", [])}
+        tex = meta.get("texture")
+        textures = doc.get("textures", [])
+        info = {
+            "vrm": "0.x",
+            "title": meta.get("title"),
+            "author": meta.get("author"),
+            "use": {"Everyone": "für alle", "ExplicitlyLicensedPerson": "nur mit Extra-Lizenz"}.get(
+                meta.get("allowedUserName"), "nur für den Ersteller"),
+            "commercial": meta.get("commercialUssageName") == "Allow",
+            "credit": None,
+            "image": textures[tex].get("source") if isinstance(tex, int) and 0 <= tex < len(textures) else None,
+            "blink": {"blink_l", "blink_r"} <= names,
+        }
+    else:
+        raise UserError("Das ist ein 3D-Modell, aber kein VRM-Avatar.")
+    info["mouth"] = "aa" in names or "a" in names
+    info["fingers"] = {"leftIndexProximal", "rightIndexProximal"} <= bones
+    return info
+
+
+info_cache = {}
+
+
+def cached_info(path):
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if key not in info_cache:
+        try:
+            info_cache[key] = vrm_info(path)
+        except (UserError, KeyError, TypeError, AttributeError, OSError) as e:
+            info_cache[key] = {"error": str(e) if isinstance(e, UserError) else "Datei nicht lesbar."}
+    return info_cache[key]
+
+
+def list_models():
+    out = []
+    for kind, base in (("builtin", APP / "models"), ("user", USER_MODELS)):
+        files = sorted(base.glob("*")) if base.is_dir() else []
+        for p in files:
+            if p.suffix.lower() != ".vrm":
+                continue
+            info = cached_info(p)
+            out.append({
+                "id": f"{kind}/{p.name}", "file": p.name, "builtin": kind == "builtin",
+                "size": p.stat().st_size, "hasThumb": info.get("image") is not None,
+                **{k: v for k, v in info.items() if k != "image"},
+            })
+    return out
+
+
+def thumbnail(path):
+    index = cached_info(path).get("image")
+    doc, offset = read_glb(path)
+    try:
+        image = doc["images"][index]
+        view = doc["bufferViews"][image["bufferView"]]
+    except (KeyError, IndexError, TypeError):
+        return None, None
+    mime = image.get("mimeType")
+    if mime not in ("image/png", "image/jpeg") or view["byteLength"] > 30 * 1024 * 1024:
+        return None, None
+    with open(path, "rb") as f:
+        f.seek(offset + view.get("byteOffset", 0))
+        return f.read(view["byteLength"]), mime
+
+
+def safe_name(name):
+    name = unicodedata.normalize("NFC", name).replace("\\", "/").split("/")[-1]
+    stem = re.sub(r"[^\w .()-]", "_", re.sub(r"\.vrm$", "", name, flags=re.I)).strip(" .")
+    return (stem[:80] or "modell") + ".vrm"
+
+
+# ---------- Updates ----------
+
+def curl(url, *args, timeout=20):
+    exe = shutil.which("curl")
+    if not exe:
+        raise UserError("curl wurde nicht gefunden, Updates gehen nur von Hand.")
+    res = subprocess.run([exe, "-fsSL", "--max-time", str(timeout), *args, url], capture_output=True)
+    if res.returncode:
+        raise UserError("GitHub ist gerade nicht erreichbar. Internet prüfen und nochmal versuchen.")
+    return res.stdout
+
+
+def as_tuple(v):
+    if not re.fullmatch(r"\d+(\.\d+){1,3}", v or ""):
+        raise UserError("Im Repo steht keine gültige Versionsnummer.")
+    return tuple(int(x) for x in v.split("."))
+
+
+def check_update():
+    try:
+        latest = curl(RAW_URL).decode("utf-8", "replace").strip()
+        as_tuple(latest)
+        update_info.update(latest=latest, error=None)
+    except UserError as e:
+        update_info.update(latest=None, error=str(e))
+    return update_state()
+
+
+def update_state():
+    latest = update_info["latest"]
+    return {
+        "current": version(), "latest": latest, "error": update_info["error"],
+        "available": bool(latest) and as_tuple(latest) > as_tuple(version()),
+        "git": (ROOT / ".git").exists(),
+    }
+
+
+def apply_update():
+    if (ROOT / ".git").exists():
+        raise UserError("Das ist ein Git-Ordner. Bitte mit „git pull“ aktualisieren, sonst gehen eigene Änderungen verloren.")
+    if not update_lock.acquire(blocking=False):
+        raise UserError("Das Update läuft schon.")
+    try:
+        work = DATA / "update"
+        backup = DATA / "backup"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        log("Update wird geladen …")
+        curl(ZIP_URL, "-o", str(work / "neu.zip"), timeout=300)
+        target = (work / "neu").resolve()
+        try:
+            with zipfile.ZipFile(work / "neu.zip") as z:
+                for name in z.namelist():
+                    dest = (target / name).resolve()
+                    if target != dest and target not in dest.parents:
+                        raise UserError("Das Update-Paket ist fehlerhaft.")
+                z.extractall(target)
+        except zipfile.BadZipFile:
+            raise UserError("Das Update-Paket ist beschädigt. Bitte nochmal versuchen.")
+        roots = [p for p in target.iterdir() if p.is_dir()]
+        new = roots[0] if len(roots) == 1 else None
+        if not new or any(not (new / m).exists() for m in MANAGED) or not (new / "app/index.html").is_file():
+            raise UserError("Das Update-Paket ist unvollständig. Es wurde nichts geändert.")
+        new_version = (new / "VERSION").read_text(encoding="utf-8").strip()
+        if as_tuple(new_version) <= as_tuple(version()):
+            raise UserError("Du hast schon die neueste Version.")
+        compile((new / "server.py").read_text(encoding="utf-8"), "server.py", "exec")
+
+        shutil.rmtree(backup, ignore_errors=True)
+        backup.mkdir()
+        moved, placed = [], []
+        try:
+            for m in MANAGED:
+                if (ROOT / m).exists():
+                    shutil.move(str(ROOT / m), str(backup / m))
+                    moved.append(m)
+                shutil.move(str(new / m), str(ROOT / m))
+                placed.append(m)
+            for m in ("start.command", "install.sh"):
+                os.chmod(ROOT / m, 0o755)
+        except OSError:
+            for m in placed:
+                p = ROOT / m
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
+            for m in moved:
+                shutil.move(str(backup / m), str(ROOT / m))
+            raise UserError("Update fehlgeschlagen. Die alte Version ist wiederhergestellt.")
+        shutil.rmtree(work, ignore_errors=True)
+        log(f"Update auf {new_version} fertig, Neustart …")
+        return new_version
+    except SyntaxError:
+        raise UserError("Das Update enthält einen Fehler und wurde nicht installiert.")
+    finally:
+        update_lock.release()
+
+
+# ---------- Webserver ----------
+
+class Handler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    # Fest eingetragen, weil Windows für .js manchmal den falschen Typ liefert
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".js": "text/javascript", ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+        ".svg": "image/svg+xml", ".vrm": "model/gltf-binary",
+    }
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=str(APP), **k)
+
+    def log_message(self, *a):
+        pass
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+    def allowed(self, write=False):
+        """Nur Aufrufe von diesem Rechner und dieser Seite, keine fremden Webseiten."""
+        port = self.server.server_port
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        ok = self.headers.get("Host") in hosts
+        if ok and write:
+            ok = self.headers.get("Origin") in {f"http://{h}" for h in hosts} and self.headers.get("X-Avatar") == "1"
+        if not ok:
+            self.close_connection = True
+            self.reply({"error": "Nicht erlaubt."}, 403)
+        return ok
+
+    def reply(self, data, code=200):
+        self.send_bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", code)
+
+    def send_bytes(self, body, mime, code=200):
+        self.send_response(code)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def translate_path(self, path):
+        p = unquote(urlsplit(path).path)
+        if p.startswith("/models/user/"):
+            found = model_path("user/" + p[len("/models/user/"):])
+            return str(found or DATA / "nicht-da")
+        return super().translate_path(path)
+
+    def list_directory(self, path):
+        self.send_error(404)
+
+    def do_HEAD(self):
+        if self.allowed():
+            super().do_HEAD()
+
+    def do_GET(self):
+        if not self.allowed():
+            return
+        url = urlsplit(self.path)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/api/state":
+            note_window(query)
+            self.reply(state())
+        elif url.path == "/api/models":
+            self.reply(list_models())
+        elif url.path == "/api/thumb":
+            path = model_path(query.get("id", ""))
+            body, mime = thumbnail(path) if path else (None, None)
+            self.send_bytes(body, mime) if body else self.reply({"error": "Kein Bild."}, 404)
+        elif url.path == "/api/update":
+            self.reply(check_update())
+        elif url.path.startswith("/api/"):
+            self.reply({"error": "Gibt es nicht."}, 404)
+        else:
+            super().do_GET()
+
+    def body_json(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        if size > 10000:
+            self.close_connection = True
+            raise UserError("Anfrage zu groß.")
+        data = json.loads(self.rfile.read(size) or b"{}")
+        if not isinstance(data, dict):
+            raise UserError("Ungültige Anfrage.")
+        return data
+
+    def handle_write(self, action):
+        if not self.allowed(write=True):
+            return
+        try:
+            self.reply(action() or {"ok": True})
+        except UserError as e:
+            self.reply({"error": str(e)}, 400)
+        except ValueError:
+            self.reply({"error": "Ungültige Anfrage."}, 400)
+        except OSError as e:
+            self.close_connection = True
+            log(f"Fehler: {e}")
+            self.reply({"error": "Datei konnte nicht gespeichert oder gelesen werden."}, 500)
+
+    def do_POST(self):
+        url = urlsplit(self.path)
+        actions = {
+            "/api/settings": self.post_settings,
+            "/api/models": lambda: self.upload(parse_qs(url.query).get("name", ["modell.vrm"])[0]),
+            "/api/update": self.post_update,
+            "/api/quit": self.post_quit,
+        }
+        action = actions.get(url.path)
+        if action:
+            self.handle_write(action)
+        else:
+            self.close_connection = True
+            self.reply({"error": "Gibt es nicht."}, 404)
+
+    def do_DELETE(self):
+        self.handle_write(lambda: self.delete_model(parse_qs(urlsplit(self.path).query).get("id", [""])[0]))
+
+    def post_settings(self):
+        changes = self.body_json()
+        before = settings["model"]
+        if "model" in changes and not model_path(str(changes["model"])):
+            raise UserError("Dieses Modell gibt es nicht mehr.")
+        write_settings(changes)
+        if settings["model"] != before:
+            log(f"Modell gewechselt: {settings['model'].split('/', 1)[1]}")
+        return state()
+
+    def upload(self, name):
+        self.close_connection = True  # bei Abbruch bleibt sonst Rest im Kanal
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= MAX_MODEL:
+            raise UserError("Die Datei ist leer oder größer als 300 MB.")
+        USER_MODELS.mkdir(parents=True, exist_ok=True)
+        tmp = USER_MODELS / f".upload-{threading.get_ident()}"
+        try:
+            with open(tmp, "wb") as f:
+                left = size
+                while left:
+                    chunk = self.rfile.read(min(left, 1 << 20))
+                    if not chunk:
+                        raise UserError("Übertragung abgebrochen.")
+                    f.write(chunk)
+                    left -= len(chunk)
+            try:
+                vrm_info(tmp)
+            except (KeyError, TypeError, AttributeError):
+                raise UserError("Die VRM-Datei ist beschädigt.")
+            with lock:
+                base = Path(safe_name(name)).stem
+                target, n = USER_MODELS / f"{base}.vrm", 2
+                while target.exists():
+                    target, n = USER_MODELS / f"{base} {n}.vrm", n + 1
+                os.replace(tmp, target)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+        log(f"Modell hinzugefügt: {target.name}")
+        return {"id": f"user/{target.name}"}
+
+    def delete_model(self, model_id):
+        path = model_path(model_id)
+        if not path or not model_id.startswith("user/"):
+            raise UserError("Nur eigene Modelle lassen sich entfernen.")
+        path.unlink()
+        if settings["model"] == model_id:
+            write_settings({"model": DEFAULTS["model"]})
+        log(f"Modell entfernt: {path.name}")
+
+    def post_update(self):
+        v = apply_update()
+        stop_soon(RESTART)
+        return {"version": v}
+
+    def post_quit(self):
+        log("Beenden aus dem Dashboard")
+        stop_soon(0)
+
+
+def note_window(q):
+    if q.get("kind") in ("2d", "3d") and re.fullmatch(r"[\w-]{1,40}", q.get("win", "")):
+        with lock:
+            if q["win"] not in windows:
+                log(f"{q['kind'].upper()}-Fenster verbunden")
+            fps = q.get("fps", "")
+            windows[q["win"]] = {
+                "kind": q["kind"], "camera": q.get("camera") == "1", "face": q.get("face") == "1",
+                "fps": int(fps) if fps.isdecimal() and len(fps) < 5 else 0, "seen": time.time(),
+            }
+
+
+def state():
+    with lock:
+        for key in [k for k, w in windows.items() if time.time() - w["seen"] > 5]:
+            log(f"{windows.pop(key)['kind'].upper()}-Fenster geschlossen")
+        if not model_path(settings["model"]):
+            settings["model"] = DEFAULTS["model"]
+        kind, name = settings["model"].split("/", 1)
+        url = ("/models/user/" if kind == "user" else "/models/") + quote(name)
+        return {
+            "app": "3d-avatar", "version": version(), "settings": dict(settings), "modelUrl": url,
+            "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
+        }
+
+
+def stop_soon(code):
+    global exit_code
+    exit_code = code
+    threading.Timer(0.4, httpd.shutdown).start()
+
+
+# ---------- Terminal ----------
+
+def draw(url):
+    s = state()
+    cols, rows = shutil.get_terminal_size((80, 24))
+    cols = max(40, cols)
+    up = int(time.time() - started)
+    cam = next((w for w in s["windows"] if w["camera"]), None)
+    avatar = "Kamera läuft" + (f", {cam['fps']} FPS" if cam else "") if cam else (
+        "Fenster offen, Kamera aus" if s["windows"] else "kein Fenster offen")
+    new = update_state() if update_info["latest"] else None
+    lines = [
+        ("1", "3D-AVATAR  " + s["version"]), ("", ""),
+        ("32" if cam else "", "Avatar     " + avatar),
+        ("", "Modell     " + s["settings"]["model"].split("/", 1)[1]),
+        ("", "Dashboard  " + url),
+        ("", f"Läuft seit {up // 3600:02d}:{up // 60 % 60:02d}:{up % 60:02d}"),
+    ]
+    if new and new["available"]:
+        lines.append(("33", f"Update     {new['latest']} ist da, im Dashboard installieren"))
+    lines += [("", ""), ("2", "-" * (cols - 1))]
+    room = max(1, rows - len(lines) - 3)
+    lines += [("2", x) for x in list(log_lines)[-room:]]
+    lines += [("", "")] * (rows - len(lines) - 2)
+    lines.append(("7", " D  Dashboard öffnen    Q  Beenden "))
+    body = "\n".join(f"\033[{c}m{t[:cols - 1]}\033[0m\033[K" for c, t in lines)
+    sys.stdout.write("\033[H" + body + "\033[J")
+    sys.stdout.flush()
+
+
+def terminal(url, stopped):
+    def key_action(ch):
+        if ch in ("q", "Q", "\x03"):
+            stop_soon(0)
+            return True
+        if ch in ("d", "D"):
+            webbrowser.open(url)
+        return False
+
+    if os.name == "nt":
+        import msvcrt
+        os.system("")  # schaltet Farben in der Windows-Konsole ein
+        while not stopped.is_set():
+            draw(url)
+            if msvcrt.kbhit() and key_action(msvcrt.getwch()):
+                return
+            stopped.wait(0.5)
+        return
+    import select
+    import termios
+    import tty
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        sys.stdout.write("\033[?1049h\033[?25l")
+        while not stopped.is_set():
+            draw(url)
+            if select.select([fd], [], [], 0.5)[0]:
+                ch = os.read(fd, 1)
+                if not ch or key_action(ch.decode("latin-1")):
+                    return
+    finally:
+        sys.stdout.write("\033[?25h\033[?1049l")
+        sys.stdout.flush()
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def already_running(port):
+    import urllib.request
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{port}/api/state", timeout=1) as r:
+            return json.loads(r.read()).get("app") == "3d-avatar"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # Unter Windows würde True zwei Server auf demselben Port erlauben
+    allow_reuse_address = os.name != "nt"
+
+    def handle_error(self, request, client_address):
+        pass  # Browser bricht Downloads beim Neuladen ab, das ist normal
+
+
+def serve():
+    global httpd
+    open_browser = "--no-browser" not in sys.argv
+    for port in PORTS:
+        try:
+            httpd = Server(("127.0.0.1", port), Handler)
+            break
+        except OSError:
+            if already_running(port):
+                print(f"Läuft schon: http://127.0.0.1:{port}")
+                if open_browser:
+                    webbrowser.open(f"http://127.0.0.1:{port}/")
+                return 0
+    else:
+        print("Kein freier Port zwischen 8420 und 8429.")
+        return 1
+    url = f"http://127.0.0.1:{httpd.server_port}/"
+    log(f"Gestartet auf {url}")
+    stopped = threading.Event()
+
+    def run():
+        httpd.serve_forever(poll_interval=0.2)
+        stopped.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    threading.Thread(target=check_update, daemon=True).start()
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        if not plain_output and sys.stdin.isatty():
+            terminal(url, stopped)
+        stopped.wait()
+    except KeyboardInterrupt:
+        httpd.shutdown()
+    httpd.server_close()
+    if exit_code != RESTART:
+        print("3D-Avatar ist beendet. Du kannst dieses Fenster schließen.")
+    return exit_code
+
+
+def supervise():
+    """Startet den Server und nach einem Update gleich die neue Version."""
+    args = [a for a in sys.argv[1:] if a != "--serve"]
+    while True:
+        child = subprocess.Popen([sys.executable, str(ROOT / "server.py"), "--serve", *args])
+        # Wird nur dieser Prozess beendet, soll der Server nicht verwaist weiterlaufen
+        signal.signal(signal.SIGTERM, lambda *_: (child.terminate(), sys.exit(0)))
+        while True:
+            try:
+                code = child.wait()
+                break
+            except KeyboardInterrupt:
+                continue  # Strg+C erreicht auch den Server, der räumt selbst auf
+        if code != RESTART:
+            return code
+        args = sorted({*args, "--no-browser"})
+
+
+if __name__ == "__main__":
+    if sys.version_info < (3, 9):
+        sys.exit("Python 3.9 oder neuer wird gebraucht: https://www.python.org/downloads/")
+    if "--serve" in sys.argv:
+        settings = read_settings()
+        sys.exit(serve())
+    sys.exit(supervise())

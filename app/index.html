@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D-Avatar</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#start"><img src="icon.svg" alt="" width="30" height="30" />3D-Avatar</a>
+    <nav aria-label="Bereiche">
+      <a href="#modelle">Modelle</a>
+      <a href="#obs">Mit OBS verbinden</a>
+      <a href="#hilfe">Hilfe</a>
+      <a href="#update">Update<span id="updateDot" class="dot" hidden></span></a>
+    </nav>
+    <button id="quit" class="quiet" type="button">Beenden</button>
+  </header>
+
+  <p id="offline" class="banner" role="alert" hidden>Der Server läuft nicht mehr. Starte den 3D-Avatar neu, diese Seite verbindet sich dann von selbst.</p>
+
+  <main>
+    <section id="start" class="stage-card">
+      <div class="preview" id="preview" data-bg="dark">
+        <img id="previewImg" alt="" hidden />
+        <p id="live" class="live" role="status">Verbinde …</p>
+      </div>
+      <div class="panel">
+        <h1 id="modelName">Dein Avatar</h1>
+        <p class="lead">Öffne das Avatar-Fenster, starte dort die Kamera und nimm das Fenster in OBS auf.</p>
+        <div class="row">
+          <button id="open3d" class="primary" type="button">3D-Avatar öffnen</button>
+          <button id="open2d" type="button">2D-Comic öffnen</button>
+        </div>
+        <fieldset>
+          <legend>Hintergrund</legend>
+          <div class="segments">
+            <label><input type="radio" name="background" value="dark" /><span>Dunkel</span></label>
+            <label><input type="radio" name="background" value="green" /><span>Grün</span></label>
+            <label><input type="radio" name="background" value="magenta" /><span>Magenta</span></label>
+          </div>
+          <p class="note">Grün für OBS. Magenta, wenn dein Modell selbst grüne Haare oder Kleidung hat.</p>
+        </fieldset>
+        <label class="switch">
+          <input type="checkbox" id="hands" role="switch" />
+          <span><b>Hände und Arme</b><small>Nur im 3D-Fenster. Braucht etwas mehr Rechenleistung.</small></span>
+        </label>
+        <label class="slider" for="zoom"><span><b>Größe im Bild</b><output id="zoomOut" for="zoom">100 %</output></span>
+          <input type="range" id="zoom" min="0.6" max="1.8" step="0.05" value="1" />
+        </label>
+        <p id="message" class="message" role="status"></p>
+      </div>
+    </section>
+
+    <section id="modelle">
+      <div class="head">
+        <h2>Modelle</h2>
+        <button id="addModel" type="button">Modell hinzufügen</button>
+        <input type="file" id="file" accept=".vrm" hidden />
+      </div>
+      <p id="drop" class="drop">Zieh eine <code>.vrm</code>-Datei hierher oder klick auf „Modell hinzufügen“. Sie bleibt auf diesem Rechner.</p>
+      <p id="modelMessage" class="message" role="status"></p>
+      <ul id="models" class="models"></ul>
+
+      <details>
+        <summary>Woher bekomme ich Modelle und worauf kommt es an?</summary>
+        <ul>
+          <li><b>Selbst bauen:</b> <a href="https://vroid.com/en/studio" target="_blank" rel="noopener">VRoid Studio</a> ist kostenlos. Figur gestalten, als VRM exportieren, hier hinzufügen.</li>
+          <li><b>Fertige laden:</b> <a href="https://hub.vroid.com/en" target="_blank" rel="noopener">VRoid Hub</a> oder <a href="https://booth.pm/en" target="_blank" rel="noopener">BOOTH</a>. Jedes Modell hat eigene Nutzungsregeln, lies sie vor dem Streamen.</li>
+          <li><b>Format:</b> nur <code>.vrm</code>. FBX, OBJ oder Live2D gehen nicht. VRM 1.0 ist am besten, 0.x klappt auch.</li>
+          <li><b>Größe:</b> möglichst unter 30 MB, sonst lädt es lange.</li>
+          <li><b>Zwinkern, Mund, Finger:</b> Die Karten zeigen dir, was das Modell davon kann.</li>
+        </ul>
+      </details>
+    </section>
+
+    <section id="obs">
+      <h2>Mit OBS verbinden</h2>
+      <div class="segments tabs" role="group" aria-label="Betriebssystem">
+        <label><input type="radio" name="os" value="mac" checked /><span>macOS</span></label>
+        <label><input type="radio" name="os" value="win" /><span>Windows</span></label>
+      </div>
+      <ol class="steps">
+        <li><b>Avatar-Fenster öffnen</b>Oben auf „3D-Avatar öffnen“ klicken, im neuen Fenster „Kamera starten“ und den Zugriff erlauben.</li>
+        <li><b>Hintergrund auf Grün stellen</b>Oben im Dashboard oder mit <kbd>G</kbd> im Avatar-Fenster. Die Knöpfe im Avatar-Fenster verschwinden dann automatisch.</li>
+        <li data-os="mac"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „macOS-Bildschirmaufnahme“, Methode „Fensteraufnahme“ und das Fenster „Avatar 3D“ wählen. Mauszeiger ausblenden.</li>
+        <li data-os="win"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „Fensteraufnahme“ und das Fenster „Avatar 3D“ wählen. Bleibt es schwarz, die Aufnahmemethode auf „Windows 10“ stellen. Mauszeiger ausblenden.</li>
+        <li><b>Rand wegschneiden</b>Quelle anklicken, <kbd data-os="mac">Option</kbd><kbd data-os="win">Alt</kbd> halten und den oberen Rand nach unten ziehen, bis die Fensterleiste weg ist.</li>
+        <li><b>Grün entfernen</b>Rechtsklick auf die Quelle, „Filter“, dann <b class="in">+</b> und „Chroma Key“. Farbe Grün, bei Magenta die Farbe selbst auswählen.</li>
+        <li><b>In Videocalls nutzen</b>In OBS „Virtuelle Kamera starten“ und in Zoom, Teams oder Discord „OBS Virtual Camera“ auswählen.</li>
+      </ol>
+      <p class="tip"><b>Nicht die Browser-Quelle nehmen.</b> Die öffnet die Seite ein zweites Mal ohne Kamera, und der Avatar bewegt sich nicht.</p>
+    </section>
+
+    <section id="hilfe">
+      <h2>Hilfe</h2>
+      <details><summary>Avatar friert in OBS ein</summary><p>Das Avatar-Fenster darf nicht minimiert oder komplett verdeckt sein. Browser halten unsichtbare Fenster an.</p></details>
+      <details><summary>Das Fenster fehlt in OBS oder ist schwarz</summary><p data-os="mac">Systemeinstellungen, „Datenschutz &amp; Sicherheit“, „Bildschirmaufnahme“: OBS erlauben und OBS neu starten.</p><p data-os="win">In den Eigenschaften der Fensteraufnahme eine andere Aufnahmemethode wählen.</p></details>
+      <details><summary>Kamera startet nicht</summary><p>Zugriff im Browser für diese Seite erlauben. Prüfe auch, ob ein anderes Programm die Kamera gerade benutzt.</p></details>
+      <details><summary>Hände werden schlecht erkannt</summary><p>Setz dich etwas weiter weg, sorg für Licht von vorn und halte die Hände nicht übereinander oder vors Gesicht. Die Tiefe wird nur geschätzt, weil es eine einzelne Kamera ist.</p></details>
+      <details><summary>Es ruckelt</summary><p>Hände ausschalten, andere Programme schließen oder ein kleineres Modell nehmen. <kbd>D</kbd> im Avatar-Fenster zeigt die Bilder pro Sekunde.</p></details>
+      <details><summary>Was passiert mit meinem Kamerabild?</summary><p>Es wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates.</p></details>
+    </section>
+
+    <section id="update">
+      <h2>Update</h2>
+      <p id="updateText">Suche nach Updates …</p>
+      <div class="row">
+        <button id="updateApply" class="primary" type="button" hidden>Update installieren</button>
+        <button id="updateCheck" type="button">Nach Updates suchen</button>
+      </div>
+      <p class="note">Deine Modelle und Einstellungen bleiben bei einem Update erhalten.</p>
+    </section>
+  </main>
+
+  <template id="card">
+    <li class="card">
+      <div class="thumb"><img alt="" loading="lazy" hidden /></div>
+      <div class="body">
+        <h3></h3>
+        <p class="meta"></p>
+        <ul class="can"></ul>
+        <p class="license"></p>
+        <div class="row"><button class="use" type="button"></button><button class="remove quiet" type="button">Entfernen</button></div>
+      </div>
+    </li>
+  </template>
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>
