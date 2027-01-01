@@ -65,6 +65,8 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "cam_device": "", "mic_device": "",
             # Bewegung der 2D-Figuren, 0 ist aus, 1 normal, 2 stark
             "follow_x": 0.0, "follow_y": 0.0, "tilt": 0.0, "bounce": 1.0, "sway": 0.5, "talk_only": False,
+            # Platz in der OBS-Szene: Mitte, Abstand unten, Größe, gespiegelt
+            "place_3d": [0.5, 0.0, 1.0, 0], "place_2d": [0.5, 0.0, 1.0, 0],
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
             "calibration": [0.0, 0.0, 0.0, 0.0, 0.0],
             # Tasten, global gelten sie mit Zusatztaste auch in anderen Programmen
@@ -84,6 +86,7 @@ httpd = None
 update_info = {"latest": None, "error": None}
 listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
 mood = "neutral"
+obs_view = None  # Art und Bildgröße der zuletzt gesehenen OBS-Quelle
 hotkeys = {"run": 0, "failed": [], "error": None, "ready": False}
 
 
@@ -126,6 +129,10 @@ def clean_settings(s):
         out["mouth"] = s["mouth"]
     if s.get("modifier") in MODIFIERS:
         out["modifier"] = s["modifier"]
+    for key in ("place_3d", "place_2d"):
+        p = s.get(key)
+        if isinstance(p, list) and len(p) == 4 and all(isinstance(x, (int, float)) and x == x for x in p):
+            out[key] = [*(round(min(high, max(low, float(x))), 4) for x, (low, high) in zip(p, ((-0.3, 1.3), (-1, 1), (0.15, 3)))), 1 if p[3] else 0]
     for key in ("cam_device", "mic_device"):
         d = s.get(key)
         if isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("label"), str) and d["id"]:
@@ -1153,6 +1160,11 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def note_window(q):
+    global obs_view
+    if q.get("obs") in ("2d", "3d"):
+        w, h = (int(q.get(k, "")) if re.fullmatch(r"\d{1,5}", q.get(k, "")) else 0 for k in ("w", "h"))
+        if w and h:
+            obs_view = {"kind": q["obs"], "w": w, "h": h}
     if q.get("kind") in ("2d", "3d") and re.fullmatch(r"[\w-]{1,40}", q.get("win", "")):
         with lock:
             if q["win"] not in windows:
@@ -1177,7 +1189,7 @@ def state():
         return {
             "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
-            "mood": mood, "obs": sum(x.obs for x in listeners),
+            "mood": mood, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
         }

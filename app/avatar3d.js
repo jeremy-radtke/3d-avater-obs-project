@@ -7,6 +7,7 @@ import { createArmRig } from "./arms3d.js";
 import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, OBS } from "./link.js";
 import { createRemote, share } from "./remote.js";
 import { createMood } from "./mood.js";
+import { createPlace } from "./place.js";
 import { createMotion } from "./motion.js";
 
 const handTracker = createHandTracker();
@@ -21,6 +22,9 @@ let flip = 1; // VRM 0.x schaut in die andere Richtung, Nicken und Neigen sind d
 let handZoom = 0;
 let obsOpen = false;
 const mood = createMood();
+const place = createPlace(); // nur auf der OBS-Seite, im Avatar-Fenster steht die Figur in der Mitte
+let spot = null;
+const zoom = () => (OBS ? 1 : settings.zoom);
 let settings = { background: "dark", hands: false, zoom: 1, view: "portrait" };
 
 const $ = (id) => document.getElementById(id);
@@ -271,12 +275,16 @@ function maybeDrawDebug(ts) {
 }
 
 // Abstand, bei dem der ganze Körper mit etwas Luft zum Springen ins Bild passt
-const fullDistance = () => (modelTop * 1.5) / (2 * Math.tan((camera.fov * Math.PI) / 360)) / settings.zoom;
+const fullDistance = () => (modelTop * 1.5) / (2 * Math.tan((camera.fov * Math.PI) / 360)) / zoom();
 
 // So weit darf die Figur laufen, ohne aus dem Bild zu verschwinden. Vorn ist weniger Platz.
 function walkLimits(z) {
-  const half = Math.tan((camera.fov * Math.PI) / 360) * (fullDistance() - z) * camera.aspect;
-  return { side: Math.max(0, half - modelTop * 0.32), front: modelTop * 0.3, back: -modelTop * 1.5 };
+  const half = Math.tan((camera.fov * Math.PI) / 360) * (fullDistance() - z);
+  const room = modelTop * 0.32;
+  // Auf der OBS-Seite bis zu den Rändern der Szene, auch wenn die Figur in der Ecke steht
+  const toLeft = spot ? (spot.center / spot.size) * 2 * half : half * camera.aspect;
+  const toRight = spot ? ((innerWidth - spot.center) / spot.size) * 2 * half : half * camera.aspect;
+  return { left: -Math.max(0, toLeft - room), right: Math.max(0, toRight - room), front: modelTop * 0.3, back: -modelTop * 1.5 };
 }
 
 let lastTs = 0;
@@ -296,10 +304,20 @@ const tracker = (OBS ? createRemote : createTracker)({
     // Mit Händen etwas weiter weg, damit sie ins Bild passen
     handZoom += ((handTracker.enabled ? 1 : 0) - handZoom) * (1 - Math.exp(-dt * 4));
     const y = headY + (0.02 - 0.1 * handZoom) * fit;
-    const near = ((1.5 + 0.7 * handZoom) * fit) / settings.zoom;
+    const near = ((1.5 + 0.7 * handZoom) * fit) / zoom();
     const lookY = THREE.MathUtils.lerp(y, modelTop * 0.52, fullView);
     camera.position.set(0, lookY, THREE.MathUtils.lerp(near, fullDistance(), fullView));
     camera.lookAt(0, lookY, 0);
+    if (OBS) {
+      spot = place.update(dt);
+      renderer.domElement.style.transform = spot.mirror ? "scaleX(-1)" : "";
+      if (spot.mirror) spot.center = innerWidth - spot.center;
+      // Im ganzen Körper ist unter den Füßen Luft, die soll in der Szene nicht stören
+      const sink = 0.14 * fullView * spot.size;
+      const top = innerHeight - spot.bottom - spot.size + sink;
+      // Nur der Bildausschnitt wandert, die Figur selbst bleibt unverzerrt
+      camera.setViewOffset(spot.size, spot.size, spot.size / 2 - spot.center, -top, innerWidth, innerHeight);
+    }
     if (vrm) vrm.update(dt);
     if (!document.hidden) renderer.render(scene, camera);
     if (obsOpen) share(tracker, handTracker.hands, ts);
@@ -320,6 +338,7 @@ const change = connect("3d", tracker, (state) => {
   }
   obsOpen = !OBS && state.obs > 0;
   mood.set(state.mood);
+  place.set(settings.place_3d);
   applyBackground(settings.background, tracker.running);
   showModel(settings.model, state.modelUrl);
   if (OBS) handTracker.enabled = settings.hands;
@@ -382,7 +401,7 @@ onCommand((c) => {
   if (c.calibrate && !OBS) calibrate();
   if (c.emote) motion?.play(c.emote);
   if (c.center) motion?.reset();
-  if (c.move && freshMove(c)) motion?.move(c.move[0], c.move[1], c.run);
+  if (c.move && freshMove(c)) motion?.move(spot?.mirror ? -c.move[0] : c.move[0], c.move[1], c.run);
 });
 
 function calibrate() {

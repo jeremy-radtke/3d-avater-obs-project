@@ -5,6 +5,7 @@ import { createFigure } from "./figure2d.js";
 import { connect, applyBackground, onCommand, sendCommand, actionFor, run, OBS } from "./link.js";
 import { createRemote, share } from "./remote.js";
 import { createMood } from "./mood.js";
+import { createPlace } from "./place.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("cam");
@@ -34,6 +35,8 @@ let settings = { background: "dark", hands: false, zoom: 1, figure: "builtin/com
 let lastTs = 0;
 let obsOpen = false;
 const mood = createMood();
+const place = createPlace(); // nur auf der OBS-Seite, im Avatar-Fenster steht die Figur in der Mitte
+const wrap = document.querySelector(".avatar-wrap");
 
 // Kamera, FaceLandmarker und Glättung kommen aus tracking.js (geteilt mit der VRM-Version)
 const tracker = (OBS ? createRemote : createTracker)({
@@ -41,7 +44,13 @@ const tracker = (OBS ? createRemote : createTracker)({
   values: faceValues(),
   hands: handTracker.hands,
   onUpdate: (ts) => {
-    const m = mood.update(Math.min((ts - lastTs) / 1000 || 0, 0.1));
+    const dt = Math.min((ts - lastTs) / 1000 || 0, 0.1);
+    const m = mood.update(dt);
+    if (OBS) {
+      const { center, bottom, size, mirror } = place.update(dt);
+      const width = (size * 320) / 340;
+      Object.assign(wrap.style, { width: width + "px", left: center - width / 2 + "px", bottom: bottom + "px", transform: mirror ? "scaleX(-1)" : "" });
+    }
     maybeDrawDebug(ts);
     if (!document.hidden) {
       render(ts, m);
@@ -162,6 +171,7 @@ const change = connect("2d", tracker, (state) => {
   }
   obsOpen = !OBS && state.obs > 0;
   mood.set(state.mood);
+  place.set(settings.place_2d);
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
   document.body.style.setProperty("--zoom", settings.zoom);

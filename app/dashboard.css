@@ -221,3 +221,8 @@ details .segments { margin-top: 14px; }
 .mood-list .quiet { min-height: 30px; padding: 2px 8px; font-size: 0.9rem; }
 .pic { width: 64px; height: 64px; padding: 4px; font-size: 1.3rem; }
 .pic img { display: block; width: 100%; height: 100%; object-fit: contain; }
+
+.scene { position: relative; width: min(100%, 720px); aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: var(--stage); touch-action: none; }
+.scene-box { position: absolute; border: 2px dashed rgb(255 255 255 / 0.55); border-radius: 6px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.scene-box:active { cursor: grabbing; }
+.scene-box img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: bottom; pointer-events: none; }

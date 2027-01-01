@@ -153,9 +153,9 @@ export function createMotion(vrm, flip) {
         phase += (pace / (leg * (goal.run ? 2.7 : 1.75))) * 2 * PI * dt;
       }
       if (canWalk) {
-        const { back, front, side } = limits(pos.z);
+        const { back, front, left, right } = limits(pos.z);
         pos.z = THREE.MathUtils.clamp(pos.z, back, front);
-        pos.x = THREE.MathUtils.clamp(pos.x, -side, side);
+        pos.x = THREE.MathUtils.clamp(pos.x, left, right);
       }
       heading = turnTo(heading, moving ? Math.atan2(goal.x, goal.z) : 0, ease(9));
 

@@ -16,7 +16,10 @@ let testTimer = null;
 let testTick = null;
 let testing = false;
 let testDone = false;
-let micNoteErr = null;
+let calibrating = false; // Einpegeln läuft gerade
+let cal = null; // { mic, phase, start, quiet: [], talk: [], tick, timer }
+let micNoteErr = null; // { text, bad } oder null
+let calResult = null; // Ergebnis vom Einpegeln, bleibt stehen, bis man etwas anderes macht
 let busy = 0; // laufende Änderungen, solange überschreibt die Abfrage nichts
 let wasOffline = false;
 let loadedVersion = null;
@@ -62,6 +65,7 @@ function show(state) {
   $("obsState").textContent = !state.obs
     ? "OBS ist noch nicht verbunden."
     : state.windows.some((w) => w.camera || w.mic) ? "OBS ist verbunden und bekommt deine Bewegungen." : "OBS ist verbunden. Jetzt noch das Avatar-Fenster öffnen und starten.";
+  showPlace(state.obs ? state.obsView : null);
   has3d = state.obs > 0 || state.windows.some((w) => w.kind === "3d");
   const cam = state.windows.find((w) => w.camera || w.mic);
   micLive = state.windows.some((w) => w.mic);
@@ -148,6 +152,7 @@ function showInputs() {
   document.querySelector(`[name=mouth][value=${settings.mouth}]`).checked = true;
   for (const f of fields) {
     if (f.type === "checkbox") f.checked = settings[f.id];
+    else if (f.id === "mic" && calibrating) { /* Regler während des Einpegelns nicht überschreiben */ }
     else if (!f.matches(":active")) f.value = settings[f.id];
     showField(f);
   }
@@ -156,11 +161,12 @@ function showInputs() {
   refreshDeviceSelects();
   $("micUse").hidden = settings.mouth !== "camera" || !testDone;
   if (micLive) micNoteErr = null; // Avatar-Fenster liefert den Pegel, alte Fehlermeldung ist hinfällig
-  if (micNoteErr) say("micNote", micNoteErr, true);
+  if (calibrating) { /* Text und Regler während des Einpegelns nicht überschreiben */ }
+  else if (micNoteErr || calResult) say("micNote", (micNoteErr || calResult).text, (micNoteErr || calResult).bad);
   else if (testing) say("micNote", micLive ? "Das Mikrofon läuft schon im Avatar-Fenster, dessen Pegel zählt weiter." : "Sprich rein: Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben.");
   else if (micLive) say("micNote", "Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben.");
   else say("micNote", "Der Pegel erscheint, sobald das Avatar-Fenster läuft und das Mikrofon erlaubt ist, oder direkt über „Mikrofon testen“.");
-  if (!micLive && !testing) $("level").style.width = 0;
+  if (!micLive && !testing && !calibrating) $("level").style.width = 0;
   for (const b of document.querySelectorAll("[data-preset]")) {
     const on = Object.entries(PRESETS[b.dataset.preset]).every(([k, v]) => settings[k] === v);
     b.classList.toggle("primary", on);
@@ -171,6 +177,7 @@ function showInputs() {
 for (const f of fields) {
   f.oninput = () => showField(f);
   f.onchange = () => {
+    if (f.id === "mic") calResult = null;
     // Ganz ohne Kamera und Mikrofon würde nichts mehr passieren
     if (f.id === "camera" && !f.checked && settings.mouth === "camera") return change({ camera: false, mouth: "mic" });
     change({ [f.id]: f.type === "checkbox" ? f.checked : Number(f.value) });
@@ -191,8 +198,8 @@ onCommand((c) => {
     micLive = true;
     showInputs();
   }
-  // Läuft das Mikrofon schon im Avatar-Fenster, zählt weiter dessen Pegel
-  if (!testing || micLive) setLevel(c.level);
+  // Läuft das Mikrofon schon im Avatar-Fenster, zählt weiter dessen Pegel; beim Einpegeln der eigene
+  if (!calibrating && (!testing || micLive)) setLevel(c.level);
 });
 
 // ---------- Mikrofon testen (eigenes Mikrofon direkt im Dashboard) ----------
@@ -218,6 +225,8 @@ function stopMicTest() {
 }
 
 $("micTest").onclick = async () => {
+  if (calibrating) stopCalibration(); // Einpegeln läuft: erst stoppen, nie beides gleichzeitig
+  calResult = null;
   if (testing) return stopMicTest(); // nochmal klicken stoppt
   const mic = createMic();
   $("micTest").disabled = true; // sonst startet ein zweiter Klick noch ein Mikrofon
@@ -226,7 +235,8 @@ $("micTest").onclick = async () => {
     await mic.start(settings?.mic_device); // fragt sofort nach der Erlaubnis, Ton wird nur gemessen
     fillDevices(); // nach der Erlaubnis sind die Gerätenamen da
   } catch (err) {
-    micNoteErr = MIC_ERRORS[err?.name] || "Mikrofon startet nicht: " + (err?.message || String(err));
+    mic.stop(); // auch nach Fehlern immer aus
+    micNoteErr = { text: MIC_ERRORS[err?.name] || "Mikrofon startet nicht: " + (err?.message || String(err)), bad: true };
     showInputs();
     return;
   } finally {
@@ -251,6 +261,108 @@ $("micTest").onclick = async () => {
 // Nach dem Test: Mikrofon direkt als Mundquelle anbieten
 $("micUse").onclick = () => change({ mouth: "mic" });
 
+// ---------- Mikrofon automatisch einpegeln ----------
+
+const CAL_QUIET_MS = 3000; // erst still sein …
+const CAL_TALK_MS = 5000; // … dann normal reden
+// Hoher Wert: q Anteil der Messungen liegt darunter, einzelne Geräusche verfälschen nichts
+const percentile = (arr, q) => {
+  if (!arr.length) return -100;
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
+};
+
+function stopCalibration() {
+  if (!calibrating) return;
+  calibrating = false;
+  clearInterval(cal?.tick);
+  clearTimeout(cal?.timer);
+  cal?.mic?.stop(); // Mikrofon immer aus, auch nach Fehlern oder Abbruch
+  cal = null;
+  $("micCal").disabled = false;
+  $("micCal").textContent = "Einpegeln";
+  if (!micLive) setLevel(-100);
+  showInputs();
+}
+
+function calSay(text, bad = false) {
+  if (calibrating) say("micNote", text, bad); // showInputs überschreibt den Text währenddessen nicht
+}
+
+function calTick() {
+  if (!calibrating || !cal) return;
+  if (!cal.mic.on) return stopCalibration(); // Mikrofon abgezogen, ist schon aus
+  cal.mic.read(performance.now(), threshold());
+  setLevel(cal.mic.db); // Pegelanzeige läuft mit, auch wenn das Avatar-Fenster gerade läuft
+  const now = performance.now();
+  const left = (ms) => Math.max(0, Math.ceil((ms - (now - cal.start)) / 1000));
+  if (cal.phase === "quiet") {
+    cal.quiet.push(cal.mic.db);
+    if (now - cal.start >= CAL_QUIET_MS) {
+      cal.phase = "talk";
+      cal.start = now;
+      calSay(`Jetzt ${CAL_TALK_MS / 1000} Sekunden normal reden …`);
+    } else calSay(`Bitte ${CAL_QUIET_MS / 1000} Sekunden still sein … ${left(CAL_QUIET_MS)}`);
+  } else {
+    cal.talk.push(cal.mic.db);
+    if (now - cal.start >= CAL_TALK_MS) return finishCalibration();
+    calSay(`Normal reden … ${left(CAL_TALK_MS)}`);
+  }
+}
+
+function calDone(text, bad) {
+  calResult = { text, bad };
+  showInputs();
+}
+
+async function finishCalibration() {
+  const c = cal;
+  // Ruhe: hoher Wert (95 % liegen darunter), nicht der Durchschnitt
+  const quiet = percentile(c.quiet, 0.95);
+  // Stimme: nur die lauten Anteile werten, Sprechpausen zählen nicht
+  const loud = c.talk.filter((db) => db >= quiet + 6);
+  const voice = loud.length ? loud.reduce((a, b) => a + b, 0) / loud.length : -100;
+  const spread = voice - quiet;
+  stopCalibration(); // Mikrofon aus, egal wie es weitergeht
+  if (loud.length < Math.max(4, c.talk.length * 0.1))
+    return calDone("Beim Reden war kaum etwas zu hören. Tipp: näher ans Mikrofon oder lauter reden. Nichts gespeichert.", true);
+  if (spread < 10)
+    return calDone(`Ruhe und Stimme liegen zu nah beieinander (${Math.round(spread)} dB). Tipp: näher ans Mikrofon, Lüfter aus. Nichts gespeichert.`, true);
+  // Schwelle mit Abstand zur Ruhe, im leisen Raum aber nah an der Stimme, sonst öffnet jedes Tippen den Mund
+  const thDb = Math.max(quiet + Math.max(6, spread * 0.3), voice - 22);
+  // Umkehrung von -20 - Empfindlichkeit * 40, auf 0 bis 1 begrenzt und auf den Regler-Schritt gerundet
+  const sens = Math.round(Math.min(1, Math.max(0, (-20 - thDb) / 40)) * 20) / 20; // Regler-Schritt 0.05
+  $("mic").value = sens;
+  await change({ mic: sens });
+  calDone(`Empfindlichkeit auf ${Math.round(sens * 100)} % gesetzt (Ruhe ${Math.round(quiet)} dB, Stimme ${Math.round(voice)} dB). Der Regler bleibt von Hand änderbar.`, false);
+}
+
+$("micCal").onclick = async () => {
+  if (calibrating) return stopCalibration(); // zweiter Klick bricht ab, Mikrofon geht aus
+  if (testing) stopMicTest(); // Test und Einpegeln nie gleichzeitig
+  const mic = createMic();
+  $("micCal").disabled = true; // sonst startet ein zweiter Klick noch ein Mikrofon
+  try {
+    await mic.start(settings?.mic_device); // gewähltes Mikrofon wie beim Test, Ton wird nur gemessen
+    fillDevices(); // nach der Erlaubnis sind die Gerätenamen da
+  } catch (err) {
+    mic.stop(); // auch nach Fehlern immer aus
+    $("micCal").disabled = false;
+    micNoteErr = { text: MIC_ERRORS[err?.name] || "Mikrofon startet nicht: " + (err?.message || String(err)), bad: true };
+    showInputs();
+    return;
+  }
+  calibrating = true;
+  micNoteErr = calResult = null;
+  $("micCal").disabled = false; // zweiter Klick soll abbrechen können
+  $("micCal").textContent = "Abbrechen";
+  cal = { mic, phase: "quiet", start: performance.now(), quiet: [], talk: [], tick: 0, timer: 0 };
+  cal.tick = setInterval(calTick, 100);
+  cal.timer = setTimeout(() => stopCalibration(), 30000); // Sicherheit, falls ein Tick hängen bleibt
+  showInputs();
+  calTick();
+};
+
 // ---------- Kamera und Mikrofon auswählen ----------
 
 let deviceList = [];
@@ -260,7 +372,7 @@ function refreshDeviceSelects() {
   if (!settings) return;
   for (const [id, kind, saved] of [["camDevice", "videoinput", settings.cam_device], ["micDevice", "audioinput", settings.mic_device]]) {
     const sel = $(id);
-    if (document.activeElement === sel && busy) continue;
+    if (document.activeElement === sel && (busy || calibrating)) continue;
     // „default“ und „communications“ sind nur Zweitnamen echter Geräte
     const list = deviceList.filter((d) => d.kind === kind && d.label && !/^(|default|communications)$/.test(d.deviceId));
     const found = findDevice(list, kind, saved);
@@ -1076,6 +1188,105 @@ $("updateApply").onclick = async () => {
     $("updateApply").disabled = $("updateCheck").disabled = false;
   }
 };
+
+// ---------- Platz in der OBS-Szene ----------
+
+let view = { kind: null, w: 1920, h: 1080 }; // Größe der OBS-Quelle, sobald sie sich gemeldet hat
+let placing = null; // Stand beim Ziehen, solange zählt die Abfrage nicht
+let placeTimer = null;
+let placeSent = Promise.resolve();
+const placeKind = () => document.querySelector("[name=placeKind]:checked").value;
+const placeNow = () => placing || settings["place_" + placeKind()];
+
+function showPlace(obsView) {
+  if (obsView) {
+    if (obsView.kind !== view.kind) document.querySelector(`[name=placeKind][value="${obsView.kind}"]`).checked = true;
+    view = obsView;
+  }
+  drawPlace();
+}
+function drawPlace() {
+  const [x, y, size, mirror] = placeNow();
+  const ratio = view.w / view.h;
+  const three = placeKind() === "3d";
+  $("scene").style.aspectRatio = ratio;
+  const width = (size / ratio) * (three ? 1 : 320 / 340);
+  Object.assign($("sceneBox").style, { left: (x - width / 2) * 100 + "%", bottom: y * 100 + "%", width: width * 100 + "%", height: size * 100 + "%" });
+  const m = models.find((k) => k.id === settings.model);
+  const src = three ? m?.hasThumb && thumbUrl(m) : [COMIC, ...figures].find((f) => f.id === settings.figure)?.images.normal;
+  $("sceneImg").hidden = !src;
+  if (src && $("sceneImg").getAttribute("src") !== src) $("sceneImg").src = src;
+  $("sceneImg").style.transform = mirror ? "scaleX(-1)" : "";
+  if (!$("placeSize").matches(":active")) $("placeSize").value = size;
+  $("placeSizeOut").textContent = Math.round(size * 100) + " %";
+  $("placeMirror").checked = !!mirror;
+  $("sceneNote").textContent = view.kind
+    ? `Deine OBS-Quelle ist ${view.w} x ${view.h} groß.${Math.abs(ratio - 16 / 9) > 0.05 ? " Stell sie auf die Größe deiner Szene, dann hat der Avatar überall Platz." : ""}`
+    : "Sobald die Quelle in OBS läuft, hat diese Fläche die gleiche Form.";
+}
+// Beim Ziehen höchstens alle 100 ms speichern, am Ende immer
+function setPlace(next, done = true) {
+  const low = [-0.3, -1, 0.15];
+  const high = [1.3, 1, 3];
+  placing = next.map((v, i) => (i < 3 ? Math.min(high[i], Math.max(low[i], v)) : v));
+  drawPlace();
+  const key = "place_" + placeKind();
+  const send = () => {
+    placeTimer = null;
+    const value = placing;
+    placeSent = placeSent.then(() => change({ [key]: value })).then(() => {
+      if (placing === value && !dragFrom) placing = null;
+    });
+  };
+  if (done) {
+    clearTimeout(placeTimer);
+    send();
+  } else placeTimer ??= setTimeout(send, 100);
+}
+
+let dragFrom = null;
+$("sceneBox").onpointerdown = (e) => {
+  e.preventDefault(); // sonst markiert der Browser das Bild und bricht das Ziehen ab
+  $("sceneBox").focus({ preventScroll: true });
+  $("sceneBox").setPointerCapture(e.pointerId);
+  dragFrom = { x: e.clientX, y: e.clientY, place: [...placeNow()] };
+};
+$("sceneBox").onpointermove = (e) => {
+  if (!dragFrom) return;
+  const r = $("scene").getBoundingClientRect();
+  const [x, y, ...rest] = dragFrom.place;
+  let up = y - (e.clientY - dragFrom.y) / r.height;
+  if (Math.abs(up) < 0.03) up = 0; // am unteren Rand einrasten
+  setPlace([x + (e.clientX - dragFrom.x) / r.width, up, ...rest], false);
+};
+$("sceneBox").onpointerup = $("sceneBox").onpointercancel = () => {
+  if (!dragFrom) return;
+  dragFrom = null;
+  setPlace(placeNow());
+};
+$("sceneBox").onkeydown = (e) => {
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const [x, y, ...rest] = placeNow();
+  setPlace([x + step[0] * 0.01, y + step[1] * 0.01, ...rest]);
+};
+document.querySelectorAll("[name=placeKind]").forEach((r) => (r.onchange = () => {
+  placing = null;
+  drawPlace();
+}));
+document.querySelectorAll("[data-place]").forEach((b) => (b.onclick = () => {
+  const [, , size, mirror] = placeNow();
+  if (b.dataset.place === "reset") return setPlace([0.5, 0, 1, 0]);
+  const edge = (0.38 * size * view.h) / view.w; // Körper ganz im Bild, die Hände dürfen an den Rand
+  setPlace([{ left: edge, middle: 0.5, right: 1 - edge }[b.dataset.place], 0, size, mirror]);
+}));
+$("placeSize").oninput = () => {
+  const [x, y, , mirror] = placeNow();
+  setPlace([x, y, Number($("placeSize").value), mirror], false);
+};
+$("placeSize").onchange = () => setPlace([...placeNow()]);
+$("placeMirror").onchange = (e) => setPlace([...placeNow().slice(0, 3), e.target.checked ? 1 : 0]);
 
 // ---------- OBS-Anleitung ----------
 
