@@ -16,11 +16,11 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            datei: 3D-Avatar-macOS.zip
-            programm: dist/3D-Avatar.app/Contents/MacOS/3D-Avatar
+            datei: VTuber-Engine-macOS.zip
+            programm: dist/VTuber Engine.app/Contents/MacOS/VTuber-Engine
           - os: windows-latest
-            datei: 3D-Avatar-Windows.exe
-            programm: dist/3D-Avatar.exe
+            datei: VTuber-Engine-Windows.exe
+            programm: dist/VTuber-Engine.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -31,13 +31,13 @@ jobs:
       - run: python -m pip install pyinstaller==6.22.3 pillow
       - run: python -m PyInstaller --noconfirm build/avatar.spec
       - name: Wirklich starten und prüfen
-        run: python build/test_app.py ${{ matrix.programm }}
+        run: python build/test_app.py "${{ matrix.programm }}"
         env:
           PYTHONUTF8: "1"
       - if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/3D-Avatar.app ${{ matrix.datei }}
+        run: ditto -c -k --keepParent "dist/VTuber Engine.app" ${{ matrix.datei }}
       - if: runner.os == 'Windows'
-        run: copy dist\3D-Avatar.exe ${{ matrix.datei }}
+        run: copy dist\VTuber-Engine.exe ${{ matrix.datei }}
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.datei }}
@@ -60,7 +60,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" fertig/* --clobber
           else
-            gh release create "$tag" fertig/* --target "$GITHUB_SHA" --title "3D-Avatar ${tag#v}" --notes "Mac: Befehl aus dem README. Windows: EXE herunterladen und doppelklicken."
+            gh release create "$tag" fertig/* --target "$GITHUB_SHA" --title "VTuber Engine ${tag#v}" --notes "Mac: Befehl aus dem README. Windows: EXE herunterladen und doppelklicken."
           fi
         env:
           GH_TOKEN: ${{ github.token }}

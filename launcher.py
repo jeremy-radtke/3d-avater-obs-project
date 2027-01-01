@@ -19,6 +19,7 @@ def modules_for_server():
 
 
 def home():
+    # Der Ordner behält den alten Namen „3D-Avatar“, damit Modelle und Einstellungen von früher da sind
     if os.environ.get("AVATAR_HOME"):
         return Path(os.environ["AVATAR_HOME"])
     if os.name == "nt":

@@ -7,7 +7,7 @@ import tempfile
 import time
 import urllib.request
 
-PORT = "8465"  # eigener Port, damit ein laufender 3D-Avatar nicht stört
+PORT = "8465"  # eigener Port, damit eine laufende VTuber Engine nicht stört
 BASE = "http://127.0.0.1:" + PORT
 HEADERS = {"Origin": BASE, "X-Avatar": "1"}
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
     try:
         wait(lambda: call("/api/state")["app"] == "3d-avatar", 60, "startet")
         with opener.open(BASE + "/", timeout=3) as r:
-            assert b"3D-Avatar" in r.read()
+            assert b"VTuber Engine" in r.read()
         models = call("/api/models")
         assert models[0]["title"], models
         print("ok: Dashboard und Modell", flush=True)

@@ -1,4 +1,4 @@
-# Vtuber-Avatar für OBS
+# VTuber Engine für OBS
 
 Ein 3D- oder 2D-Avatar, der live deinem Gesicht, deinen Händen und deiner Stimme folgt. Läuft lokal im Browser, mit Dashboard für Modelle, Hintergrund und OBS-Anleitung. Kamerabild und Ton werden weder gespeichert noch verschickt.
 
@@ -7,12 +7,12 @@ Ein 3D- oder 2D-Avatar, der live deinem Gesicht, deinen Händen und deiner Stimm
 **Mac mit Apple-Chip**, einmal im Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jeremy-radtke/3d-avater-obs-project/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/jeremy-radtke/vtuber-engine-project/main/install.sh | bash
 ```
 
-Danach „3D-Avatar“ wie jede andere App öffnen, zum Beispiel über Spotlight.
+Danach „VTuber Engine“ wie jede andere App öffnen, zum Beispiel über Spotlight.
 
-**Windows:** [3D-Avatar-Windows.exe](https://github.com/jeremy-radtke/3d-avater-obs-project/releases/latest/download/3D-Avatar-Windows.exe) herunterladen und doppelklicken. Die Datei ist nicht signiert, Windows warnt deshalb beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“.
+**Windows:** [VTuber-Engine-Windows.exe](https://github.com/jeremy-radtke/vtuber-engine-project/releases/latest/download/VTuber-Engine-Windows.exe) herunterladen und doppelklicken. Die Datei ist nicht signiert, Windows warnt deshalb beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“.
 
 Nötig sind ein aktueller Browser, eine Webcam und Internet für die 3D- und Erkennungsbibliotheken. Python ist in der App enthalten.
 
