@@ -59,7 +59,7 @@ MAX_RIG = 100 * 1024 * 1024
 RESTART = 42
 DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait",
             # Mund und Eingabe
-            "camera": True, "mouth": "camera", "mic": 0.5,
+            "camera": True, "mouth": "camera", "mic": 0.7,
             # Bewegung der 2D-Figuren, 0 ist aus, 1 normal, 2 stark
             "follow_x": 0.0, "follow_y": 0.0, "tilt": 0.0, "bounce": 1.0, "sway": 0.5, "talk_only": False,
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch

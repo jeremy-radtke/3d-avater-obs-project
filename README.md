@@ -24,7 +24,7 @@ Beim Start öffnet sich das Dashboard. Dort stehen auch die Schritte für OBS un
 
 Eigene 3D-Modelle brauchen das Format `.vrm`, eigene 2D-Figuren ein bis vier PNG-Bilder. Avatare aus veadotube mini (`.veado`, `.veadomini` ab 1.4) und PNGTuber Plus (`.save`) lassen sich importieren. Live2D ist nicht dabei, weil der Hersteller für solche Programme eine eigene Genehmigung verlangt.
 
-Der Mund folgt der Kamera, dem Mikrofon oder beidem. Nur mit Mikrofon geht es auch ganz ohne Kamera. Einstellungen lassen sich im Dashboard als Profil speichern und als Datei weitergeben.
+Der Mund folgt der Kamera, dem Mikrofon oder beidem. Beim Mikrofon erkennt er auch A, E, I, O und U. Nur mit Mikrofon geht es auch ganz ohne Kamera. Einstellungen lassen sich im Dashboard als Profil speichern und als Datei weitergeben.
 
 In OBS kommt der Avatar als Browser-Quelle mit durchsichtigem Hintergrund, zum Beispiel `http://127.0.0.1:8420/3d.html?obs=1`. Diese Seite hat keine Kamera, sie zeichnet die Bewegungen aus dem Avatar-Fenster nach.
 
@@ -46,7 +46,7 @@ In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
 - `server.py`: lokaler Webserver, Terminal-Anzeige, Updater
 - `app/index.html`, `dashboard.js`, `dashboard.css`: Dashboard
 - `app/3d.html`, `avatar3d.js`: 3D-Avatar (VRM)
-- `app/mic.js`: Mundbewegung über das Mikrofon
+- `app/mic.js`, `vowels.js`: Mundbewegung über das Mikrofon
 - `app/motion.js`: Laufen und Emotes
 - `app/mood.js`: Stimmungen
 - `app/remote.js`: überträgt die Bewegungen an die OBS-Quelle
