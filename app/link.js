@@ -52,3 +52,8 @@ export function applyBackground(name, cameraRunning) {
   b.toggle("magenta", name === "magenta");
   b.toggle("clean", name !== "dark" && cameraRunning);
 }
+
+// Direkter Draht zwischen Dashboard und Avatar-Fenster im selben Browser, ohne Umweg über den Server
+const channel = "BroadcastChannel" in window ? new BroadcastChannel("avatar") : null;
+export const sendCommand = (command) => channel?.postMessage(command);
+export const onCommand = (fn) => channel?.addEventListener("message", (e) => fn(e.data));

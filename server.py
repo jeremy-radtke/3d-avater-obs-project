@@ -25,6 +25,8 @@ ROOT = Path(__file__).resolve().parent
 APP = ROOT / "app"
 DATA = ROOT / "data"  # eigene Modelle und Einstellungen, bleibt bei Updates erhalten
 USER_MODELS = DATA / "models"
+FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
+SLOTS = ("normal", "mouth", "blink", "both")
 SETTINGS = DATA / "settings.json"
 
 REPO = "jeremy-radtke/3d-avater-obs-project"
@@ -36,8 +38,9 @@ MANAGED = ["app", "server.py", "start.command", "start.bat", "install.sh", "READ
 
 PORTS = range(8420, 8430)
 MAX_MODEL = 300 * 1024 * 1024
+MAX_IMAGE = 20 * 1024 * 1024
 RESTART = 42
-DEFAULTS = {"model": "builtin/test.vrm", "background": "dark", "hands": False, "zoom": 1.0}
+DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait"}
 
 lock = threading.RLock()
 update_lock = threading.Lock()
@@ -79,11 +82,15 @@ def clean_settings(s):
     out = dict(DEFAULTS)
     if isinstance(s.get("model"), str) and model_path(s["model"]):
         out["model"] = s["model"]
+    if isinstance(s.get("figure"), str) and figure_dir(s["figure"]):
+        out["figure"] = s["figure"]
     if s.get("background") in ("dark", "green", "magenta"):
         out["background"] = s["background"]
+    if s.get("view") in ("portrait", "full"):
+        out["view"] = s["view"]
     out["hands"] = bool(s.get("hands"))
     try:
-        out["zoom"] = min(1.8, max(0.6, float(s.get("zoom", 1.0))))
+        out["zoom"] = min(2.0, max(0.2, float(s.get("zoom", 1.0))))
     except (TypeError, ValueError):
         pass
     return out
@@ -220,6 +227,40 @@ def safe_name(name):
     name = unicodedata.normalize("NFC", name).replace("\\", "/").split("/")[-1]
     stem = re.sub(r"[^\w .()-]", "_", re.sub(r"\.vrm$", "", name, flags=re.I)).strip(" .")
     return (stem[:80] or "modell") + ".vrm"
+
+
+# ---------- 2D-Figuren ----------
+
+def figure_dir(figure_id):
+    kind, _, name = figure_id.partition("/")
+    if kind != "user" or not name or name != Path(name).name or "\\" in name or name.startswith("."):
+        return None
+    path = FIGURES / name
+    return path if (path / "normal").is_file() else None
+
+
+def image_type(head):
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def figure_images(figure_id):
+    path = figure_dir(figure_id)
+    if not path:
+        return {}
+    return {
+        slot: f"/api/figure-image?id={quote(figure_id, safe='')}&slot={slot}&v={(path / slot).stat().st_mtime_ns}"
+        for slot in SLOTS if (path / slot).is_file()
+    }
+
+
+def list_figures():
+    dirs = sorted(FIGURES.iterdir()) if FIGURES.is_dir() else []
+    ids = [f"user/{d.name}" for d in dirs if figure_dir(f"user/{d.name}")]
+    return [{"id": i, "title": i.split("/", 1)[1], "images": figure_images(i)} for i in ids]
 
 
 # ---------- Updates ----------
@@ -391,6 +432,16 @@ class Handler(SimpleHTTPRequestHandler):
             path = model_path(query.get("id", ""))
             body, mime = thumbnail(path) if path else (None, None)
             self.send_bytes(body, mime) if body else self.reply({"error": "Kein Bild."}, 404)
+        elif url.path == "/api/figures":
+            self.reply(list_figures())
+        elif url.path == "/api/figure-image":
+            base = figure_dir(query.get("id", ""))
+            slot = query.get("slot")
+            if base and slot in SLOTS and (base / slot).is_file():
+                body = (base / slot).read_bytes()
+                self.send_bytes(body, image_type(body[:12]) or "application/octet-stream")
+            else:
+                self.reply({"error": "Kein Bild."}, 404)
         elif url.path == "/api/update":
             self.reply(check_update())
         elif url.path.startswith("/api/"):
@@ -427,6 +478,7 @@ class Handler(SimpleHTTPRequestHandler):
         actions = {
             "/api/settings": self.post_settings,
             "/api/models": lambda: self.upload(parse_qs(url.query).get("name", ["modell.vrm"])[0]),
+            "/api/figures": self.upload_figure,
             "/api/update": self.post_update,
             "/api/quit": self.post_quit,
         }
@@ -438,13 +490,18 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply({"error": "Gibt es nicht."}, 404)
 
     def do_DELETE(self):
-        self.handle_write(lambda: self.delete_model(parse_qs(urlsplit(self.path).query).get("id", [""])[0]))
+        url = urlsplit(self.path)
+        target = parse_qs(url.query).get("id", [""])[0]
+        action = self.delete_figure if url.path == "/api/figures" else self.delete_model
+        self.handle_write(lambda: action(target))
 
     def post_settings(self):
         changes = self.body_json()
         before = settings["model"]
         if "model" in changes and not model_path(str(changes["model"])):
             raise UserError("Dieses Modell gibt es nicht mehr.")
+        if changes.get("figure", DEFAULTS["figure"]) != DEFAULTS["figure"] and not figure_dir(str(changes["figure"])):
+            raise UserError("Diese Figur gibt es nicht mehr.")
         write_settings(changes)
         if settings["model"] != before:
             log(f"Modell gewechselt: {settings['model'].split('/', 1)[1]}")
@@ -481,6 +538,47 @@ class Handler(SimpleHTTPRequestHandler):
                 tmp.unlink()
         log(f"Modell hinzugefügt: {target.name}")
         return {"id": f"user/{target.name}"}
+
+    def upload_figure(self):
+        """Ein Bild pro Aufruf: ohne id entsteht eine neue Figur, mit id kommt ein Bild dazu."""
+        self.close_connection = True
+        query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= MAX_IMAGE:
+            raise UserError("Das Bild ist leer oder größer als 20 MB.")
+        slot = query.get("slot", "normal")
+        if slot not in SLOTS:
+            raise UserError("Ungültige Anfrage.")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise UserError("Übertragung abgebrochen.")
+        if not image_type(body[:12]):
+            raise UserError("Bitte PNG oder WebP mit durchsichtigem Hintergrund nehmen.")
+        with lock:
+            if "id" in query:
+                path = figure_dir(query["id"])
+                if not path:
+                    raise UserError("Diese Figur gibt es nicht mehr.")
+            else:
+                if slot != "normal":
+                    raise UserError("Das normale Bild fehlt.")
+                base = Path(safe_name(query.get("name", "Figur"))).stem
+                path, n = FIGURES / base, 2
+                while path.exists():
+                    path, n = FIGURES / f"{base} {n}", n + 1
+                path.mkdir(parents=True)
+                log(f"2D-Figur hinzugefügt: {path.name}")
+            (path / slot).write_bytes(body)
+        return {"id": f"user/{path.name}"}
+
+    def delete_figure(self, figure_id):
+        path = figure_dir(figure_id)
+        if not path:
+            raise UserError("Diese Figur gibt es nicht mehr.")
+        shutil.rmtree(path)
+        if settings["figure"] == figure_id:
+            write_settings({"figure": DEFAULTS["figure"]})
+        log(f"2D-Figur entfernt: {path.name}")
 
     def delete_model(self, model_id):
         path = model_path(model_id)
@@ -519,10 +617,13 @@ def state():
             log(f"{windows.pop(key)['kind'].upper()}-Fenster geschlossen")
         if not model_path(settings["model"]):
             settings["model"] = DEFAULTS["model"]
+        if not figure_dir(settings["figure"]):
+            settings["figure"] = DEFAULTS["figure"]
         kind, name = settings["model"].split("/", 1)
         url = ("/models/user/" if kind == "user" else "/models/") + quote(name)
         return {
             "app": "3d-avatar", "version": version(), "settings": dict(settings), "modelUrl": url,
+            "figureImages": figure_images(settings["figure"]),
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
         }
 

@@ -11,7 +11,9 @@
   <header class="top">
     <a class="brand" href="#start"><img src="icon.svg" alt="" width="30" height="30" />3D-Avatar</a>
     <nav aria-label="Bereiche">
-      <a href="#modelle">Modelle</a>
+      <a href="#bewegen">Bewegen</a>
+      <a href="#modelle">3D-Modelle</a>
+      <a href="#figuren">2D-Figuren</a>
       <a href="#obs">Mit OBS verbinden</a>
       <a href="#hilfe">Hilfe</a>
       <a href="#update">Update<span id="updateDot" class="dot" hidden></span></a>
@@ -32,7 +34,7 @@
         <p class="lead">Öffne das Avatar-Fenster, starte dort die Kamera und nimm das Fenster in OBS auf.</p>
         <div class="row">
           <button id="open3d" class="primary" type="button">3D-Avatar öffnen</button>
-          <button id="open2d" type="button">2D-Comic öffnen</button>
+          <button id="open2d" type="button">2D-Avatar öffnen</button>
         </div>
         <fieldset>
           <legend>Hintergrund</legend>
@@ -43,20 +45,52 @@
           </div>
           <p class="note">Grün für OBS. Magenta, wenn dein Modell selbst grüne Haare oder Kleidung hat.</p>
         </fieldset>
+        <fieldset>
+          <legend>Ansicht in 3D</legend>
+          <div class="segments">
+            <label><input type="radio" name="view" value="portrait" /><span>Porträt</span></label>
+            <label><input type="radio" name="view" value="full" /><span>Ganzer Körper</span></label>
+          </div>
+        </fieldset>
         <label class="switch">
           <input type="checkbox" id="hands" role="switch" />
-          <span><b>Hände und Arme</b><small>Nur im 3D-Fenster. Braucht etwas mehr Rechenleistung.</small></span>
+          <span><b>Hände und Arme</b><small>In 3D und 2D. Braucht etwas mehr Rechenleistung.</small></span>
         </label>
         <label class="slider" for="zoom"><span><b>Größe im Bild</b><output id="zoomOut" for="zoom">100 %</output></span>
-          <input type="range" id="zoom" min="0.6" max="1.8" step="0.05" value="1" />
+          <input type="range" id="zoom" min="0.2" max="2" step="0.05" value="1" />
         </label>
         <p id="message" class="message" role="status"></p>
       </div>
     </section>
 
+    <section id="bewegen">
+      <h2>Laufen und Emotes</h2>
+      <p class="note">Nur im 3D-Fenster. Laufen geht in der Ansicht „Ganzer Körper“. Erkannte Hände haben Vorrang vor der Armbewegung.</p>
+      <div class="moves">
+        <div class="pad" role="group" aria-label="Figur laufen lassen">
+          <button type="button" data-move="0,-1" aria-label="Nach hinten laufen">↑</button>
+          <button type="button" data-move="-1,0" aria-label="Nach links laufen">←</button>
+          <button type="button" data-move="0,1" aria-label="Nach vorn laufen">↓</button>
+          <button type="button" data-move="1,0" aria-label="Nach rechts laufen">→</button>
+        </div>
+        <div class="emotes">
+          <div class="row">
+            <button type="button" data-emote="wave"><kbd>1</kbd> Winken</button>
+            <button type="button" data-emote="cheer"><kbd>2</kbd> Jubeln</button>
+            <button type="button" data-emote="dance"><kbd>3</kbd> Tanzen</button>
+            <button type="button" data-emote="bow"><kbd>4</kbd> Verbeugen</button>
+            <button type="button" data-emote="jump"><kbd>5</kbd> Springen</button>
+            <button type="button" id="center"><kbd>0</kbd> Zur Mitte</button>
+          </div>
+          <p class="note">Im Avatar-Fenster gehen auch die Zahlen, die Pfeiltasten und <kbd>Shift</kbd> zum Rennen. <kbd>F</kbd> wechselt die Ansicht.</p>
+          <p id="moveMessage" class="message" role="status"></p>
+        </div>
+      </div>
+    </section>
+
     <section id="modelle">
       <div class="head">
-        <h2>Modelle</h2>
+        <h2>3D-Modelle</h2>
         <button id="addModel" type="button">Modell hinzufügen</button>
         <input type="file" id="file" accept=".vrm" hidden />
       </div>
@@ -69,9 +103,28 @@
         <ul>
           <li><b>Selbst bauen:</b> <a href="https://vroid.com/en/studio" target="_blank" rel="noopener">VRoid Studio</a> ist kostenlos. Figur gestalten, als VRM exportieren, hier hinzufügen.</li>
           <li><b>Fertige laden:</b> <a href="https://hub.vroid.com/en" target="_blank" rel="noopener">VRoid Hub</a> oder <a href="https://booth.pm/en" target="_blank" rel="noopener">BOOTH</a>. Jedes Modell hat eigene Nutzungsregeln, lies sie vor dem Streamen.</li>
-          <li><b>Format:</b> nur <code>.vrm</code>. FBX, OBJ oder Live2D gehen nicht. VRM 1.0 ist am besten, 0.x klappt auch.</li>
+          <li><b>Format:</b> nur <code>.vrm</code>. FBX oder OBJ gehen nicht. VRM 1.0 ist am besten, 0.x klappt auch.</li>
           <li><b>Größe:</b> möglichst unter 30 MB, sonst lädt es lange.</li>
           <li><b>Zwinkern, Mund, Finger:</b> Die Karten zeigen dir, was das Modell davon kann.</li>
+        </ul>
+      </details>
+    </section>
+
+    <section id="figuren">
+      <div class="head">
+        <h2>2D-Figuren</h2>
+        <button id="addFigure" type="button">Figur hinzufügen</button>
+      </div>
+      <p class="note">Aus PNG-Bildern, wie bei PNGTubern. Ein Bild reicht, mit vier bewegen sich Mund und Augen.</p>
+      <p id="figureMessage" class="message" role="status"></p>
+      <ul id="figures" class="models"></ul>
+      <details>
+        <summary>Welche 2D-Modelle gehen und warum kein Live2D?</summary>
+        <ul>
+          <li><b>Bilder vorbereiten:</b> PNG oder WebP mit durchsichtigem Hintergrund, alle gleich groß und die Figur immer an derselben Stelle.</li>
+          <li><b>Vier Zustände:</b> normal, Mund offen, Augen zu, Mund offen mit Augen zu. Fehlt eins, wird das normale Bild gezeigt.</li>
+          <li><b>Fertige finden:</b> Auf <a href="https://booth.pm/en/search/pngtuber" target="_blank" rel="noopener">BOOTH</a> oder <a href="https://itch.io/game-assets/free/tag-pngtuber" target="_blank" rel="noopener">itch.io</a> nach „PNGTuber“ suchen und die Nutzungsregeln lesen.</li>
+          <li><b>Live2D (<code>.moc3</code>):</b> geht nicht. Der Hersteller verlangt für Programme, die beliebige Modelle laden, eine eigene Genehmigung, auch von Privatpersonen.</li>
         </ul>
       </details>
     </section>
@@ -83,10 +136,10 @@
         <label><input type="radio" name="os" value="win" /><span>Windows</span></label>
       </div>
       <ol class="steps">
-        <li><b>Avatar-Fenster öffnen</b>Oben auf „3D-Avatar öffnen“ klicken, im neuen Fenster „Kamera starten“ und den Zugriff erlauben.</li>
+        <li><b>Avatar-Fenster öffnen</b>Oben auf „3D-Avatar öffnen“ oder „2D-Avatar öffnen“ klicken, im neuen Fenster „Kamera starten“ und den Zugriff erlauben.</li>
         <li><b>Hintergrund auf Grün stellen</b>Oben im Dashboard oder mit <kbd>G</kbd> im Avatar-Fenster. Die Knöpfe im Avatar-Fenster verschwinden dann automatisch.</li>
-        <li data-os="mac"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „macOS-Bildschirmaufnahme“, Methode „Fensteraufnahme“ und das Fenster „Avatar 3D“ wählen. Mauszeiger ausblenden.</li>
-        <li data-os="win"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „Fensteraufnahme“ und das Fenster „Avatar 3D“ wählen. Bleibt es schwarz, die Aufnahmemethode auf „Windows 10“ stellen. Mauszeiger ausblenden.</li>
+        <li data-os="mac"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „macOS-Bildschirmaufnahme“, Methode „Fensteraufnahme“ und das Fenster „Avatar 3D“ oder „Avatar 2D“ wählen. Mauszeiger ausblenden.</li>
+        <li data-os="win"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „Fensteraufnahme“ und das Fenster „Avatar 3D“ oder „Avatar 2D“ wählen. Bleibt es schwarz, die Aufnahmemethode auf „Windows 10“ stellen. Mauszeiger ausblenden.</li>
         <li><b>Rand wegschneiden</b>Quelle anklicken, <kbd data-os="mac">Option</kbd><kbd data-os="win">Alt</kbd> halten und den oberen Rand nach unten ziehen, bis die Fensterleiste weg ist.</li>
         <li><b>Grün entfernen</b>Rechtsklick auf die Quelle, „Filter“, dann <b class="in">+</b> und „Chroma Key“. Farbe Grün, bei Magenta die Farbe selbst auswählen.</li>
         <li><b>In Videocalls nutzen</b>In OBS „Virtuelle Kamera starten“ und in Zoom, Teams oder Discord „OBS Virtual Camera“ auswählen.</li>
@@ -114,6 +167,19 @@
       <p class="note">Deine Modelle und Einstellungen bleiben bei einem Update erhalten.</p>
     </section>
   </main>
+
+  <dialog id="figureDialog" aria-labelledby="figureTitle">
+    <form id="figureForm" method="dialog">
+      <h2 id="figureTitle">2D-Figur hinzufügen</h2>
+      <label class="field"><b>Name</b><input name="name" required maxlength="60" autocomplete="off" /></label>
+      <label class="field"><b>Normal</b><small>Augen offen, Mund zu</small><input name="normal" type="file" accept="image/png,image/webp" required /></label>
+      <label class="field"><b>Mund offen</b><small>Optional</small><input name="mouth" type="file" accept="image/png,image/webp" /></label>
+      <label class="field"><b>Augen zu</b><small>Optional</small><input name="blink" type="file" accept="image/png,image/webp" /></label>
+      <label class="field"><b>Mund offen, Augen zu</b><small>Optional</small><input name="both" type="file" accept="image/png,image/webp" /></label>
+      <p id="figureError" class="message bad" role="alert"></p>
+      <div class="row"><button id="figureSave" class="primary" type="submit">Hinzufügen</button><button id="figureCancel" type="button">Abbrechen</button></div>
+    </form>
+  </dialog>
 
   <template id="card">
     <li class="card">

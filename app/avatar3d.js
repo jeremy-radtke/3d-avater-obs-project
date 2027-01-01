@@ -2,15 +2,22 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { createTracker, blinkScale, shouldHandleKey, addTrackingSource } from "./tracking.js";
-import { createHandTracker, createArmRig } from "./hands.js";
-import { connect, applyBackground } from "./link.js";
+import { createHandTracker } from "./hands.js";
+import { createArmRig } from "./arms3d.js";
+import { connect, applyBackground, onCommand } from "./link.js";
+import { createMotion } from "./motion.js";
 
 const handTracker = createHandTracker();
 addTrackingSource(handTracker.source);
 let armRig = null;
 let headY = 1.35;
+let motion = null;
+let modelTop = 1.6;
+let fullView = 0; // 0 = Porträt, 1 = ganzer Körper
+let fit = 1; // Abstand passend zur Kopfhöhe des Modells
+let flip = 1; // VRM 0.x schaut in die andere Richtung, Nicken und Neigen sind dort umgekehrt
 let handZoom = 0;
-let settings = { background: "dark", hands: false, zoom: 1 };
+let settings = { background: "dark", hands: false, zoom: 1, view: "portrait" };
 
 const $ = (id) => document.getElementById(id);
 const wrap = $("scene-wrap");
@@ -65,14 +72,16 @@ function applyArmPose(v) {
   if (!v.humanoid) return;
   const left = v.humanoid.getNormalizedBoneNode("leftUpperArm");
   const right = v.humanoid.getNormalizedBoneNode("rightUpperArm");
-  if (left) left.rotation.z = -1.2;
-  if (right) right.rotation.z = 1.2;
+  if (left) left.rotation.z = -1.2 * flip;
+  if (right) right.rotation.z = 1.2 * flip;
 }
 
 function addVrm(v) {
   VRMUtils.rotateVRM0(v);
+  flip = v.meta?.metaVersion === "0" ? -1 : 1;
   scene.add(v.scene);
   armRig = v.humanoid ? createArmRig(v) : null;
+  motion = v.humanoid ? createMotion(v, flip) : null;
   applyArmPose(v);
   headBone = v.humanoid ? v.humanoid.getNormalizedBoneNode("head") : null;
   neckBone = v.humanoid ? v.humanoid.getNormalizedBoneNode("neck") : null;
@@ -90,11 +99,13 @@ function frameCamera(v) {
     const p = new THREE.Vector3();
     head.getWorldPosition(p);
     headY = p.y;
+    // Bananen und Hüte: bei hohen Köpfen weiter weg, damit oben nichts abgeschnitten wird
+    const top = new THREE.Box3().setFromObject(v.scene).max.y;
+    modelTop = top;
+    fit = THREE.MathUtils.clamp((top - headY + 0.06) / 0.35, 1, 8);
+  } else {
+    fit = 1;
   }
-  camera.fov = 25;
-  camera.position.set(0, headY + 0.02, 1.5);
-  camera.lookAt(0, headY + 0.02, 0);
-  camera.updateProjectionMatrix();
 }
 
 function removeVrm() {
@@ -103,6 +114,7 @@ function removeVrm() {
   VRMUtils.deepDispose(vrm.scene);
   vrm = null;
   armRig = null;
+  motion = null;
   headBone = null;
   neckBone = null;
 }
@@ -176,21 +188,25 @@ function applyTracking() {
 
   // Kopf/Neck: 70 % head, 30 % neck
   if (headBone) {
-    headBone.rotation.x = pitch * 0.7;
+    headBone.rotation.x = pitch * 0.7 * flip;
     headBone.rotation.y = yaw * 0.7;
-    headBone.rotation.z = -roll * 0.7;
+    headBone.rotation.z = -roll * 0.7 * flip;
   }
   if (neckBone) {
-    neckBone.rotation.x = pitch * 0.3;
+    neckBone.rotation.x = pitch * 0.3 * flip;
     neckBone.rotation.y = yaw * 0.3;
-    neckBone.rotation.z = -roll * 0.3;
+    neckBone.rotation.z = -roll * 0.3 * flip;
   }
 
   // Blinzeln gespiegelt: blinkL steuert blinkRight, blinkR steuert blinkLeft
   const bL = tracker.faceSeen ? blinkScale(v.blinkL.v) : idleBlink;
   const bR = tracker.faceSeen ? blinkScale(v.blinkR.v) : idleBlink;
-  setExpr("blinkRight", bL);
-  setExpr("blinkLeft", bR);
+  if (vrm?.expressionManager?.getExpression("blinkLeft")) {
+    setExpr("blinkRight", bL);
+    setExpr("blinkLeft", bR);
+  } else {
+    setExpr("blink", Math.min(bL, bR));
+  }
 
   // Blick über lookAt, ohne target
   if (vrm && vrm.lookAt) {
@@ -234,6 +250,15 @@ function maybeDrawDebug(ts) {
     `Blick ${v.gazeX.v.toFixed(2)}/${v.gazeY.v.toFixed(2)}`;
 }
 
+// Abstand, bei dem der ganze Körper mit etwas Luft zum Springen ins Bild passt
+const fullDistance = () => (modelTop * 1.5) / (2 * Math.tan((camera.fov * Math.PI) / 360)) / settings.zoom;
+
+// So weit darf die Figur laufen, ohne aus dem Bild zu verschwinden. Vorn ist weniger Platz.
+function walkLimits(z) {
+  const half = Math.tan((camera.fov * Math.PI) / 360) * (fullDistance() - z) * camera.aspect;
+  return { side: Math.max(0, half - modelTop * 0.32), front: modelTop * 0.3, back: -modelTop * 1.5 };
+}
+
 let lastTs = 0;
 const tracker = createTracker({
   video,
@@ -242,12 +267,17 @@ const tracker = createTracker({
     lastTs = ts;
     updateIdleBlink(ts);
     applyTracking();
-    if (armRig) armRig(handTracker.hands, ts, dt);
+    const full = settings.view === "full";
+    fullView += ((full ? 1 : 0) - fullView) * (1 - Math.exp(-dt * 5));
+    const armPose = motion?.update(dt, full, walkLimits);
+    if (armRig) armRig(handTracker.hands, ts, dt, armPose);
     // Mit Händen etwas weiter weg, damit sie ins Bild passen
     handZoom += ((handTracker.enabled ? 1 : 0) - handZoom) * (1 - Math.exp(-dt * 4));
-    const y = headY + 0.02 - 0.1 * handZoom;
-    camera.position.set(0, y, (1.5 + 0.7 * handZoom) / settings.zoom);
-    camera.lookAt(0, y, 0);
+    const y = headY + (0.02 - 0.1 * handZoom) * fit;
+    const near = ((1.5 + 0.7 * handZoom) * fit) / settings.zoom;
+    const lookY = THREE.MathUtils.lerp(y, modelTop * 0.52, fullView);
+    camera.position.set(0, lookY, THREE.MathUtils.lerp(near, fullDistance(), fullView));
+    camera.lookAt(0, lookY, 0);
     if (vrm) vrm.update(dt);
     renderer.render(scene, camera);
     maybeDrawDebug(ts);
@@ -258,6 +288,7 @@ startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
 
 // Einstellungen kommen vom Dashboard, Tasten ändern sie ebenfalls dort
 const change = connect("3d", tracker, (state) => {
+  if (settings.view === "full" && state.settings.view !== "full") motion?.reset();
   settings = state.settings;
   applyBackground(settings.background, tracker.running);
   showModel(settings.model, state.modelUrl);
@@ -270,11 +301,52 @@ const change = connect("3d", tracker, (state) => {
 });
 const save = (changes) => change(changes).catch((err) => setStatus("Nicht gespeichert: " + err.message));
 
+// Gehen mit gehaltenen Pfeiltasten, Shift zum Rennen
+const held = new Set();
+const ARROWS = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+const EMOTE_KEYS = { 1: "wave", 2: "cheer", 3: "dance", 4: "bow", 5: "jump", " ": "jump" };
+function walk(run) {
+  let x = 0;
+  let z = 0;
+  for (const k of held) {
+    x += ARROWS[k][0];
+    z += ARROWS[k][1];
+  }
+  motion?.move(x, z, run);
+}
+
 window.addEventListener("keydown", (e) => {
-  if (!shouldHandleKey(e)) return;
   const k = (e.key || "").toLowerCase();
-  if (k === "v") video.classList.toggle("show");
+  if (k in ARROWS && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    held.add(k);
+    walk(e.shiftKey);
+    return;
+  }
+  if (!shouldHandleKey(e)) return;
+  if (k === " " && e.target === startBtn && !tracker.running) return; // Leertaste drückt dort den Knopf
+  if (k in EMOTE_KEYS) {
+    e.preventDefault();
+    motion?.play(EMOTE_KEYS[k]);
+  } else if (k === "v") video.classList.toggle("show");
   else if (k === "d") debugEl.classList.toggle("hidden");
   else if (k === "g") save({ background: settings.background === "dark" ? "green" : "dark" });
   else if (k === "h") save({ hands: !settings.hands });
+  else if (k === "0") motion?.reset();
+  else if (k === "f") save({ view: settings.view === "full" ? "portrait" : "full" });
+});
+window.addEventListener("keyup", (e) => {
+  held.delete((e.key || "").toLowerCase());
+  walk(e.shiftKey);
+});
+window.addEventListener("blur", () => {
+  held.clear();
+  walk(false);
+});
+
+// Steuerkreuz und Emote-Knöpfe im Dashboard
+onCommand((c) => {
+  if (c.emote) motion?.play(c.emote);
+  if (c.center) motion?.reset();
+  if (c.move) motion?.move(c.move[0], c.move[1], !!c.run);
 });

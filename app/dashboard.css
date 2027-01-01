@@ -142,7 +142,24 @@ legend { padding: 0 0 8px; font-weight: 700; }
 .can { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; font-size: 0.9rem; }
 .can .no { color: var(--soft); text-decoration: line-through; }
 
+.moves { display: flex; flex-wrap: wrap; gap: 28px; align-items: center; }
+.pad { display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; }
+.pad button { min-height: 52px; padding: 0; font-size: 1.25rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pad button:first-child { grid-column: 2; }
+.pad button:nth-child(2) { grid-column: 1; }
+.pad button:active { background: var(--accent); color: var(--on-accent); }
+.emotes { display: grid; gap: 12px; flex: 1 1 300px; min-width: 0; }
+
+dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+dialog form { display: grid; gap: 16px; }
+.field { display: grid; gap: 4px; }
+.field input { width: 100%; min-width: 0; font: inherit; color: inherit; }
+.field input:not([type="file"]) { min-height: 42px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+.thumb img.fit { object-fit: contain; object-position: bottom; padding: 14px 14px 0; }
+
 details { padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.top nav { scrollbar-width: none; }
 #hilfe { gap: 10px; }
 #hilfe h2 { margin-bottom: 6px; }
 summary { cursor: pointer; font-weight: 600; }

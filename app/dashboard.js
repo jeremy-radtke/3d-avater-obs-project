@@ -1,8 +1,10 @@
-import { post } from "./link.js";
+import { post, sendCommand } from "./link.js";
 
 const $ = (id) => document.getElementById(id);
 let models = [];
+let figures = [];
 let settings = null;
+let has3d = false;
 let busy = 0; // laufende Änderungen, solange überschreibt die Abfrage nichts
 let wasOffline = false;
 let loadedVersion = null;
@@ -28,14 +30,18 @@ function show(state) {
   loadedVersion = state.version;
 
   const changed = !settings || settings.model !== state.settings.model;
+  const figureChanged = !settings || settings.figure !== state.settings.figure;
   settings = state.settings;
   $("preview").dataset.bg = settings.background;
   document.querySelector(`[name=background][value=${settings.background}]`).checked = true;
+  document.querySelector(`[name=view][value=${settings.view}]`).checked = true;
   $("hands").checked = settings.hands;
   if (document.activeElement !== $("zoom") || !busy) $("zoom").value = settings.zoom;
   showZoom();
   if (changed) renderModels();
+  if (figureChanged) renderFigures();
 
+  has3d = state.windows.some((w) => w.kind === "3d");
   const cam = state.windows.find((w) => w.camera);
   $("live").classList.toggle("on", !!cam);
   $("live").textContent = cam
@@ -53,6 +59,7 @@ async function poll() {
     if (wasOffline) {
       wasOffline = false;
       await loadModels();
+      await loadFigures();
       checkUpdate();
     }
   } catch {
@@ -89,10 +96,42 @@ $("open3d").onclick = () => openAvatar("3d.html");
 $("open2d").onclick = () => openAvatar("2d.html");
 
 document.querySelectorAll("[name=background]").forEach((r) => (r.onchange = () => change({ background: r.value })));
+document.querySelectorAll("[name=view]").forEach((r) => (r.onchange = () => change({ view: r.value })));
 $("hands").onchange = (e) => change({ hands: e.target.checked });
 const showZoom = () => ($("zoomOut").textContent = Math.round($("zoom").value * 100) + " %");
 $("zoom").oninput = showZoom;
 $("zoom").onchange = () => change({ zoom: Number($("zoom").value) });
+
+// ---------- Laufen und Emotes ----------
+
+function ready() {
+  say("moveMessage", has3d ? "" : "Erst oben den 3D-Avatar öffnen.", !has3d);
+  return has3d;
+}
+document.querySelectorAll("[data-emote]").forEach((b) => (b.onclick = () => ready() && sendCommand({ emote: b.dataset.emote })));
+$("center").onclick = () => ready() && sendCommand({ center: true });
+document.querySelectorAll("[data-move]").forEach((b) => {
+  const [x, z] = b.dataset.move.split(",").map(Number);
+  let down = false;
+  const go = () => {
+    if (down || !ready()) return;
+    down = true;
+    if (settings.view !== "full") change({ view: "full" });
+    sendCommand({ move: [x, z] });
+  };
+  const stop = () => {
+    if (down) sendCommand({ move: [0, 0] });
+    down = false;
+  };
+  b.onpointerdown = (e) => {
+    b.setPointerCapture(e.pointerId);
+    go();
+  };
+  b.onpointerup = b.onpointercancel = b.onblur = stop;
+  b.onkeydown = (e) => (e.key === " " || e.key === "Enter") && go();
+  b.onkeyup = stop;
+  b.oncontextmenu = (e) => e.preventDefault();
+});
 
 $("quit").onclick = async () => {
   if (!confirm("3D-Avatar beenden? Der Avatar lässt sich danach erst nach einem Neustart wieder öffnen.")) return;
@@ -195,6 +234,93 @@ async function upload(file) {
   }
 }
 
+// ---------- 2D-Figuren ----------
+
+const COMIC = { id: "builtin/comic", title: "Comic-Kopf", images: { normal: "comic.svg" }, builtin: true };
+
+function renderFigures() {
+  $("figures").replaceChildren(...[COMIC, ...figures].map((f) => {
+    const li = $("card").content.cloneNode(true).firstElementChild;
+    const q = (s) => li.querySelector(s);
+    const on = !!settings && settings.figure === f.id;
+    li.classList.toggle("active", on);
+    q("h3").textContent = f.title;
+    q("img").src = f.images.normal;
+    q("img").className = "fit";
+    q("img").hidden = false;
+    q(".can").remove();
+    q(".license").remove();
+    const n = Object.keys(f.images).length;
+    q(".meta").textContent = f.builtin
+      ? "Folgt Mund, Augen, Brauen und Kopf genau."
+      : n === 1 ? "1 Bild, bewegt sich nur als Ganzes." : n + " Bilder, wechselt bei Mund und Augen.";
+    q(".use").textContent = on ? "Ausgewählt" : "Verwenden";
+    q(".use").disabled = on;
+    q(".use").setAttribute("aria-label", `${f.title} ${on ? "ist ausgewählt" : "verwenden"}`);
+    q(".use").onclick = () => change({ figure: f.id });
+    q(".remove").hidden = !!f.builtin;
+    q(".remove").setAttribute("aria-label", f.title + " entfernen");
+    q(".remove").onclick = () => removeFigure(f);
+    return li;
+  }));
+}
+
+async function loadFigures() {
+  try {
+    figures = await request("/api/figures");
+    renderFigures();
+  } catch (err) {
+    say("figureMessage", "2D-Figuren lassen sich nicht laden: " + err.message, true);
+  }
+}
+
+async function removeFigure(f) {
+  if (!confirm(`„${f.title}“ von diesem Rechner löschen?`)) return;
+  try {
+    await request("/api/figures?id=" + encodeURIComponent(f.id), { method: "DELETE", headers: { "X-Avatar": "1" } });
+    say("figureMessage", `„${f.title}“ ist gelöscht.`);
+    await loadFigures();
+    poll();
+  } catch (err) {
+    say("figureMessage", "Löschen hat nicht geklappt: " + err.message, true);
+  }
+}
+
+$("addFigure").onclick = () => {
+  $("figureForm").reset();
+  say("figureError", "", true);
+  $("figureDialog").showModal();
+};
+$("figureCancel").onclick = () => $("figureDialog").close();
+$("figureForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  const name = form.get("name").trim();
+  const files = ["normal", "mouth", "blink", "both"].map((slot) => [slot, form.get(slot)]).filter(([, f]) => f && f.size);
+  const big = files.find(([, f]) => f.size > 20 * 1024 * 1024);
+  const wrong = files.find(([, f]) => !/^image\/(png|webp)$/.test(f.type));
+  if (big) return say("figureError", `„${big[1].name}“ ist größer als 20 MB.`, true);
+  if (wrong) return say("figureError", `„${wrong[1].name}“ ist kein PNG oder WebP.`, true);
+  $("figureSave").disabled = true;
+  let id = null;
+  try {
+    for (const [slot, file] of files) {
+      const q = new URLSearchParams(id ? { id, slot } : { name, slot });
+      ({ id } = await request("/api/figures?" + q, { method: "POST", headers: { "X-Avatar": "1" }, body: file }));
+    }
+    $("figureDialog").close();
+    await loadFigures();
+    await change({ figure: id });
+    say("figureMessage", `„${name}“ ist da und ausgewählt. Jetzt oben „2D-Avatar öffnen“.`);
+  } catch (err) {
+    // Halb angelegte Figur wieder entfernen
+    if (id) await request("/api/figures?id=" + encodeURIComponent(id), { method: "DELETE", headers: { "X-Avatar": "1" } }).catch(() => {});
+    say("figureError", "Hat nicht geklappt: " + err.message, true);
+  } finally {
+    $("figureSave").disabled = false;
+  }
+};
+
 $("addModel").onclick = () => $("file").click();
 $("file").onchange = (e) => {
   upload(e.target.files[0]);
@@ -254,6 +380,7 @@ if (/Windows/.test(navigator.userAgent)) document.querySelector("[name=os][value
 showOs(document.querySelector("[name=os]:checked").value);
 
 await loadModels();
+await loadFigures();
 await poll();
 setInterval(poll, 1000);
 checkUpdate();

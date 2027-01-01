@@ -1,4 +1,7 @@
-import { createTracker, blinkScale, shouldHandleKey } from "./tracking.js";
+import { createTracker, blinkScale, shouldHandleKey, addTrackingSource } from "./tracking.js";
+import { createHandTracker } from "./hands.js";
+import { createArms } from "./arms2d.js";
+import { createFigure } from "./figure2d.js";
 import { connect, applyBackground } from "./link.js";
 
 const $ = (id) => document.getElementById(id);
@@ -21,12 +24,23 @@ const mouthOpen = $("mouthOpen");
 const blushL = $("blushL");
 const blushR = $("blushR");
 
+const handTracker = createHandTracker();
+addTrackingSource(handTracker.source);
+const drawArms = createArms($("armsG"));
+const figure = createFigure($("figure"), $("avatar"));
+let settings = { background: "dark", hands: false, zoom: 1, figure: "builtin/comic" };
+let lastTs = 0;
+
 // Kamera, FaceLandmarker und Glättung kommen aus tracking.js (geteilt mit der VRM-Version)
 const tracker = createTracker({
   video,
   onUpdate: (ts) => {
     maybeDrawDebug(ts);
     render(ts);
+    figure.update(S, ts);
+    // Gezeichnete Figuren haben eigene Arme im Bild, dort nur die Hände zeigen
+    drawArms(handTracker.hands, ts, Math.min((ts - lastTs) / 1000 || 0, 0.1), !figure.active);
+    lastTs = ts;
   },
 });
 const S = tracker.values;
@@ -108,23 +122,39 @@ function maybeDrawDebug(ts) {
   lastDebugDraw = ts;
   const deg = 57.2958;
   debugEl.textContent =
-    `FPS ${tracker.fps} | Gesicht: ${tracker.faceSeen ? "ja" : "nein"}\n` +
+    `FPS ${tracker.fps} | Gesicht: ${tracker.faceSeen ? "ja" : "nein"} | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : "aus"}\n` +
     `yaw ${(S.yaw.v * deg).toFixed(1)}° pitch ${(S.pitch.v * deg).toFixed(1)}° roll ${(S.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${S.jaw.v.toFixed(2)} smile ${S.smile.v.toFixed(2)} blink L${S.blinkL.v.toFixed(2)} R${S.blinkR.v.toFixed(2)}\n` +
     `browIn ${S.browInnerUp.v.toFixed(2)} browOut L${S.browOuterL.v.toFixed(2)} R${S.browOuterR.v.toFixed(2)} down L${S.browDownL.v.toFixed(2)} R${S.browDownR.v.toFixed(2)}\n` +
     `Blick ${S.gazeX.v.toFixed(2)}/${S.gazeY.v.toFixed(2)}`;
 }
 
-let background = "dark";
+function setStatus(text) {
+  statusEl.textContent = text;
+  statusEl.classList.remove("ok");
+}
+
+// Einstellungen kommen vom Dashboard, Tasten ändern sie ebenfalls dort
 const change = connect("2d", tracker, (state) => {
-  background = state.settings.background;
-  applyBackground(background, tracker.running);
+  settings = state.settings;
+  applyBackground(settings.background, tracker.running);
+  document.body.classList.toggle("with-hands", settings.hands);
+  document.body.style.setProperty("--zoom", settings.zoom);
+  figure.show(settings.figure, state.figureImages);
+  if (settings.hands !== handTracker.enabled) {
+    handTracker.toggle().catch(() => {
+      setStatus("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten.");
+      save({ hands: false });
+    });
+  }
 });
+const save = (changes) => change(changes).catch((err) => setStatus("Nicht gespeichert: " + err.message));
 
 window.addEventListener("keydown", (e) => {
   if (!shouldHandleKey(e)) return;
   const k = (e.key || "").toLowerCase();
   if (k === "v") video.classList.toggle("show");
   else if (k === "d") debugEl.classList.toggle("hidden");
-  else if (k === "g") change({ background: background === "dark" ? "green" : "dark" }).catch(() => {});
+  else if (k === "g") save({ background: settings.background === "dark" ? "green" : "dark" });
+  else if (k === "h") save({ hands: !settings.hands });
 });
