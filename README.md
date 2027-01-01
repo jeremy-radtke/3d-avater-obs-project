@@ -1,4 +1,4 @@
-# 3D-Avatar für OBS
+# Vtuber-Avatar für OBS
 
 Ein 3D- oder 2D-Avatar, der live deinem Gesicht, deinen Händen und deiner Stimme folgt. Läuft lokal im Browser, mit Dashboard für Modelle, Hintergrund und OBS-Anleitung. Kamerabild und Ton werden weder gespeichert noch verschickt.
 
