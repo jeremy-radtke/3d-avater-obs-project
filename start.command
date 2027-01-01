@@ -1,5 +1,5 @@
 #!/bin/bash
-# Doppelklick startet den 3D-Avatar (macOS und Linux)
+# Doppelklick startet die VTuber Engine (macOS und Linux)
 cd "$(dirname "$0")" || exit 1
 for py in /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /usr/bin/python3; do
   [ -x "$py" ] || continue

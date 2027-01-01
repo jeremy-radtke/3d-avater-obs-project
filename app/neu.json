@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.11.0",
+    "notes": [
+      "Neuer Name: Aus „3D-Avatar“ wird „VTuber Engine“",
+      "Modelle, Einstellungen und OBS-Quellen bleiben, wie sie sind",
+      "Die App selbst heißt erst nach einem neuen Download anders, nötig ist er nicht"
+    ]
+  },
+  {
     "version": "1.10.0",
     "notes": [
       "Zustände einer 2D-Figur anderen Stimmungen zuordnen und tauschen",

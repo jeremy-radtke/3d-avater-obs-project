@@ -19,15 +19,15 @@ pyz = PYZ(a.pure)
 icon = str(root / "build/icon.png")
 
 if sys.platform == "darwin":
-    exe = EXE(pyz, a.scripts, exclude_binaries=True, name="3D-Avatar", console=False, icon=icon)
-    files = COLLECT(exe, a.binaries, a.datas, name="3D-Avatar")
+    exe = EXE(pyz, a.scripts, exclude_binaries=True, name="VTuber-Engine", console=False, icon=icon)
+    files = COLLECT(exe, a.binaries, a.datas, name="VTuber-Engine")
     BUNDLE(
         files,
-        name="3D-Avatar.app",
+        name="VTuber Engine.app",
         icon=icon,
-        bundle_identifier="io.github.jeremy-radtke.3d-avatar",
+        bundle_identifier="io.github.jeremy-radtke.vtuber-engine",
         version=version,
-        info_plist={"LSUIElement": True, "CFBundleDisplayName": "3D-Avatar"},
+        info_plist={"LSUIElement": True, "CFBundleName": "VTuber Engine", "CFBundleDisplayName": "VTuber Engine"},
     )
 else:
-    EXE(pyz, a.scripts, a.binaries, a.datas, name="3D-Avatar", console=False, icon=icon)
+    EXE(pyz, a.scripts, a.binaries, a.datas, name="VTuber-Engine", console=False, icon=icon)

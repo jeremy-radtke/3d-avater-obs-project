@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""3D-Avatar: lokaler Webserver, Terminal-Anzeige und Updater.
+"""VTuber Engine: lokaler Webserver, Terminal-Anzeige und Updater.
 
 Nur Python-Standardbibliothek, ab Python 3.9. Läuft ausschließlich auf 127.0.0.1.
 """
@@ -47,7 +47,7 @@ MAX_STATE_NAME = 40
 SETTINGS = DATA / "settings.json"
 PROFILES = DATA / "profile.json"
 
-REPO = "jeremy-radtke/3d-avater-obs-project"
+REPO = "jeremy-radtke/vtuber-engine-project"
 BRANCH = "main"
 RAW_URL = os.environ.get("AVATAR_RAW_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/VERSION")
 NEU_URL = os.environ.get("AVATAR_NEU_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/app/neu.json")
@@ -1351,6 +1351,7 @@ def state():
         kind, name = settings["model"].split("/", 1)
         url = ("/models/user/" if kind == "user" else "/models/") + quote(name)
         return {
+            # Kennung bleibt, daran erkennen sich auch ältere Versionen
             "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
             "previous": previous,
@@ -1378,7 +1379,7 @@ def draw(url):
     avatar = f"{live} an, {cam['fps']} FPS" if cam else "Fenster offen, noch nicht gestartet" if s["windows"] else "kein Fenster offen"
     new = update_state() if update_info["latest"] else None
     lines = [
-        ("1", "3D-AVATAR  " + s["version"]), ("", ""),
+        ("1", "VTUBER ENGINE  " + s["version"]), ("", ""),
         ("32" if cam else "", "Avatar     " + avatar),
         ("", "Modell     " + s["settings"]["model"].split("/", 1)[1]),
         ("", "Dashboard  " + url),
@@ -1506,7 +1507,7 @@ def serve():
         httpd.shutdown()
     httpd.server_close()
     if exit_code != RESTART:
-        print("3D-Avatar ist beendet. Du kannst dieses Fenster schließen.")
+        print("VTuber Engine ist beendet. Du kannst dieses Fenster schließen.")
     return exit_code
 
 

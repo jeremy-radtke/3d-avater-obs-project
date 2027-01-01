@@ -511,13 +511,13 @@ $("profileFile").onchange = async (e) => {
   if (!file) return;
   try {
     const data = file.size < 20000 ? JSON.parse(await file.text()) : null;
-    if (data?.app !== "3d-avatar" || typeof data.name !== "string") throw new Error("Das ist keine Profil-Datei vom 3D-Avatar.");
+    if (data?.app !== "3d-avatar" || typeof data.name !== "string") throw new Error("Das ist keine Profil-Datei der VTuber Engine.");
     if (data.name in (await request("/api/profiles")) && !confirm(`„${data.name}“ gibt es schon. Überschreiben?`)) return;
     await post("/api/profiles", { name: data.name, settings: data.settings });
     await loadProfiles();
     await useProfile(data.name.trim());
   } catch (err) {
-    say("profileMessage", err instanceof SyntaxError ? "Das ist keine Profil-Datei vom 3D-Avatar." : err.message, true);
+    say("profileMessage", err instanceof SyntaxError ? "Das ist keine Profil-Datei der VTuber Engine." : err.message, true);
   }
 };
 
@@ -678,7 +678,7 @@ $("restart").onclick = async () => {
         return say("appMessage", "Läuft wieder.");
       }
     }
-    say("appMessage", "Das dauert ungewöhnlich lange. Bitte den 3D-Avatar per Doppelklick öffnen.", true);
+    say("appMessage", "Das dauert ungewöhnlich lange. Bitte die VTuber Engine per Doppelklick öffnen.", true);
   } catch (err) {
     say("appMessage", "Neustart hat nicht geklappt: " + err.message, true);
   } finally {
@@ -687,11 +687,11 @@ $("restart").onclick = async () => {
 };
 
 $("quit").onclick = async () => {
-  if (!confirm("3D-Avatar beenden?")) return;
+  if (!confirm("VTuber Engine beenden?")) return;
   try {
     await post("/api/quit");
     stopped = true;
-    $("offline").textContent = "3D-Avatar ist beendet. Zum Starten wieder doppelklicken und diese Seite neu laden.";
+    $("offline").textContent = "Die VTuber Engine ist beendet. Zum Starten wieder doppelklicken und diese Seite neu laden.";
     $("offline").hidden = false;
     $("live").textContent = "Beendet";
     $("live").classList.remove("on");
