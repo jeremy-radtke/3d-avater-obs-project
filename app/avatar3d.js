@@ -8,7 +8,7 @@ import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, 
 import { createRemote, share, setReact } from "./remote.js";
 import { createMood } from "./mood.js";
 import { createMoodReport } from "./emotion.js";
-import { createWatch, createSleep, createZzz } from "./afk.js";
+import { createWatch, createSleep, createZzz, createSleepImage } from "./afk.js";
 import { createPlace } from "./place.js";
 import { power, setPower, createGate, createMeter } from "./power.js";
 import { createMotion } from "./motion.js";
@@ -57,6 +57,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(0x000000, 0);
 wrap.appendChild(renderer.domElement);
 const zzz = createZzz(wrap);
+const sleepImage = createSleepImage(wrap);
 
 const scene = new THREE.Scene();
 
@@ -284,9 +285,14 @@ function applyTracking(m) {
 // Das „Zzz“ neben den Kopf setzen, so groß wie der Kopf im Bild
 const headPos = new THREE.Vector3();
 const crown = new THREE.Vector3();
-function placeZzz() {
+function placeSleep() {
+  if (spot && !sleepImage.img.hidden) {
+    // In OBS genau auf dem Platz des Avatars, im Avatar-Fenster füllt es die Fläche
+    const center = spot.mirror ? innerWidth - spot.center : spot.center;
+    Object.assign(sleepImage.img.style, { inset: "auto", left: center - spot.size / 2 + "px", bottom: spot.bottom + "px", width: spot.size + "px", height: spot.size + "px" });
+  }
   const bone = vrm?.humanoid?.getRawBoneNode("head");
-  zzz.show(bone ? sleep.level : 0);
+  zzz.show(bone && !sleepImage.used ? sleep.level : 0);
   if (!bone || zzz.box.hidden) return;
   bone.getWorldPosition(headPos);
   crown.copy(headPos).setY(headPos.y + Math.max(0.15, modelTop - headY));
@@ -365,7 +371,8 @@ const tracker = (OBS ? createRemote : createTracker)({
     }
     if (vrm) vrm.update(dt);
     if (!document.hidden) renderer.render(scene, camera);
-    placeZzz();
+    renderer.domElement.style.opacity = sleepImage.show(sleep, !!spot?.mirror);
+    placeSleep();
     maybeDrawDebug(ts);
   },
 });
@@ -399,6 +406,7 @@ const change = connect("3d", tracker, (state) => {
   obsOpen = !OBS && state.obs > 0;
   usePower(settings.power);
   if (OBS) setReact((react = settings.react_3d));
+  sleepImage.set(state.sleep3d);
   currentMood = state.mood;
   faceMood = state.faceMood;
   setAfk(state.afk);

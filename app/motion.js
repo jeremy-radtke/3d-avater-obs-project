@@ -13,7 +13,7 @@ const { sin, cos, abs, max, PI } = Math;
 
 function standing(t, sleep) {
   const s = sleep?.level || 0;
-  const breath = sin(t * 1.6) * 0.012 * (1 - s) + (sleep?.breath || 0) * 0.03;
+  const breath = sin(t * 1.6) * 0.012 * (1 - s) + (sleep?.breath || 0) * 0.045;
   return { spine: [breath + 0.07 * s, 0, 0], leftUpperArm: [0, 0, -ARM_DOWN - breath], rightUpperArm: [0, 0, ARM_DOWN + breath] };
 }
 

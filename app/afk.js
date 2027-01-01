@@ -103,7 +103,7 @@ export function createSleep() {
         lidR: Math.max(mood.lidR, s),
         browIn: Math.max(mood.browIn, up * 0.8),
         browUp: Math.max(mood.browUp, up * 0.9),
-        pitch: mood.pitch + 0.3 * s + 0.03 * api.breath - 0.13 * up * (1 - s),
+        pitch: mood.pitch + 0.3 * s + 0.05 * api.breath - 0.13 * up * (1 - s),
         roll: mood.roll + 0.08 * s,
       };
     },
@@ -126,4 +126,62 @@ export function createZzz(parent) {
       box.style.opacity = Math.min(1, (level - 0.3) / 0.5);
     },
   };
+}
+
+// Eigenes Schlafbild: ersetzt den Avatar oder liegt darüber
+export function createSleepImage(parent) {
+  const img = new Image();
+  img.alt = "";
+  img.className = "sleep-image";
+  img.hidden = true;
+  parent.append(img);
+  let source = null; // Adresse vom Server
+  let copy = null; // eigene Kopie, damit eine einmalige Animation neu starten kann
+  let over = false;
+  let ready = false;
+  let asleep = false;
+  let moving = false;
+  const api = {
+    img,
+    get used() {
+      return ready;
+    },
+    async set(data) {
+      over = !!data?.over;
+      const url = data?.url || null;
+      if (url === source) return;
+      source = url;
+      if (!url) {
+        ready = false;
+        return;
+      }
+      try {
+        const next = URL.createObjectURL(await (await fetch(url)).blob());
+        if (url !== source) return URL.revokeObjectURL(next);
+        if (copy) URL.revokeObjectURL(copy);
+        img.src = copy = next;
+        moving = url.includes("&anim=");
+        await img.decode();
+        ready = url === source;
+      } catch {
+        ready = false; // dann schläft der Avatar einfach selbst
+      }
+    },
+    // Liefert, wie sichtbar der Avatar selbst noch ist
+    show(sleep, mirror = false) {
+      if (sleep.on && !asleep && ready && moving) {
+        img.src = ""; // von vorn
+        img.src = copy;
+      }
+      asleep = sleep.on;
+      const level = ready ? sleep.level : 0;
+      img.hidden = level < 0.02;
+      img.style.opacity = level;
+      // Ein Standbild atmet wenigstens
+      const b = moving ? 0 : sleep.breath * 0.015;
+      img.style.transform = `scale(${(mirror ? -1 : 1) * (1 - b / 2)}, ${1 + b})`;
+      return ready && !over ? 1 - level : 1;
+    },
+  };
+  return api;
 }

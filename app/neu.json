@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.15.0",
+    "notes": [
+      "Eigenes Schlafbild für AFK, jetzt auch in 3D: Bild, Animation oder Serie, statt des Avatars oder darüber",
+      "Stimmungen zeigen nur noch, was deine Figur wirklich kann, mit ihrem eigenen Bild und Namen",
+      "Du wählst pro Figur, welches Bild zu welcher erkannten Miene gehört. Bei unklaren Namen wirst du gefragt",
+      "Anleitung mit Live-Balken, damit die Gesichtserkennung bei dir klappt"
+    ]
+  },
+  {
     "version": "1.14.0",
     "notes": [
       "Stimmung am Gesicht erkennen: fröhlich, wütend, traurig und überrascht. Ab Werk aus, unter „Stimmungen und Tasten“",

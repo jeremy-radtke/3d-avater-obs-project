@@ -1,6 +1,6 @@
 import { post, sendCommand, onCommand, sendMove } from "./link.js";
 import { createRig, parseSave } from "./rig2d.js";
-import { readVeado, isVeado } from "./veado.js";
+import { readVeado, isVeado, animatedPng, MAX_FRAMES, MAX_FRAME_PIXELS } from "./veado.js";
 import { createMic, findDevice } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -72,11 +72,14 @@ function show(state) {
   if (figureChanged) renderFigures();
   renderPreview();
 
+  kinds = kindsInPlay(state);
+  renderMoods();
   mood = state.mood;
   byHand = state.moodByHand;
   showMood();
   showAutoMood(state);
   showAfk(state.afk);
+  showSleep(state);
   showKeys(state.hotkeys);
   // Schon vor Version 1.12 angelegte Quellen zeigen fest 2D oder 3D
   const oldSource = state.obs > 0 && !state.obsScene;
@@ -214,6 +217,7 @@ function setLevel(db) {
 
 onCommand((c) => {
   if ("calibrated" in c) calibrated(c.calibrated);
+  if (c.faces) showFaces(c.faces);
   if (typeof c.level !== "number") return;
   if (!micLive && settings) {
     micLive = true;
@@ -538,12 +542,16 @@ $("profileFile").onchange = async (e) => {
 
 // ---------- Kalibrieren ----------
 
+function poseSay(text, bad) {
+  say("calibrateMessage", text, bad);
+  say("guideCal", text, bad);
+}
 let calibrateTimer = null;
 $("calibrate").onclick = async () => {
-  if (!$("live").classList.contains("on") || !settings.camera) return say("calibrateMessage", "Erst das Avatar-Fenster mit Kamera starten.", true);
+  if (!$("live").classList.contains("on") || !settings.camera) return poseSay( "Erst das Avatar-Fenster mit Kamera starten.", true);
   $("calibrate").disabled = true;
   for (const n of [3, 2, 1]) {
-    say("calibrateMessage", `Setz dich normal hin und schau entspannt auf deinen Bildschirm … ${n}`);
+    poseSay( `Setz dich normal hin und schau entspannt auf deinen Bildschirm … ${n}`);
     await new Promise((r) => setTimeout(r, 1000));
   }
   $("calibrate").disabled = false;
@@ -552,11 +560,11 @@ $("calibrate").onclick = async () => {
 };
 function calibrated(ok) {
   clearTimeout(calibrateTimer);
-  say("calibrateMessage", ok ? "Kalibriert. Das ist jetzt deine normale Haltung und Miene." : "Dein Gesicht war nicht zu sehen, bitte nochmal.", !ok);
+  poseSay( ok ? "Kalibriert. Das ist jetzt deine normale Haltung und Miene." : "Dein Gesicht war nicht zu sehen, bitte nochmal.", !ok);
 }
 $("uncalibrate").onclick = () => {
   change({ calibration: [0, 0, 0, 0, 0], neutral_face: [] });
-  say("calibrateMessage", "Zurückgesetzt.");
+  poseSay("Zurückgesetzt.");
 };
 
 // ---------- Stimmungen und Tasten ----------
@@ -590,6 +598,134 @@ const DEFAULT_KEYS = Object.fromEntries([
   ["afk", "8"],
 ]);
 
+// ---------- Was die Figur kann ----------
+
+let kinds = new Set(["2d", "3d"]); // welche Avatare gerade zu sehen sind
+function kindsInPlay(state) {
+  const open = state.obsKinds.length ? state.obsKinds : state.windows.map((w) => w.kind);
+  return new Set(open.length ? open : { both: ["2d", "3d"], none: ["2d", "3d"] }[state.settings.show] || [state.settings.show]);
+}
+const figureNow = () => [COMIC, ...figures].find((f) => f.id === settings?.figure);
+const moodLabel = (m) => MOODS.find(([k]) => k === m)?.[1];
+const stateLabel = (f, m) => f.names?.[m] || moodLabel(m);
+const statesOf = (f) => MOODS.slice(1).map(([m]) => m).filter((m) => f.images["mood_" + m]);
+
+// Nur Stimmungen zeigen, bei denen sich etwas tut, mit Bild und Namen aus der Figur
+function renderMoods() {
+  if (!settings) return;
+  const f = figureNow();
+  const model = models.find((m) => m.id === settings.model);
+  const png = kinds.has("2d") && f && !f.builtin ? f : null;
+  const shown = [];
+  for (const b of document.querySelectorAll("[data-mood]")) {
+    const m = b.dataset.mood;
+    const in3d = kinds.has("3d") && (!model?.moods || model.moods.includes(m));
+    const in2d = kinds.has("2d") && (!png || m === "neutral" || !!png.images["mood_" + m]);
+    const own = png && in2d && m !== "neutral" ? png.names?.[m] : "";
+    const text = !own || own === moodLabel(m) ? moodLabel(m) : in3d ? `${moodLabel(m)} (${own})` : own;
+    b.hidden = m !== "neutral" && !in3d && !in2d;
+    b.lastElementChild.textContent = text;
+    const img = b.querySelector("img");
+    const src = png && in2d ? png.images[m === "neutral" ? "normal" : "mood_" + m] : "";
+    img.hidden = !src;
+    if (src && img.getAttribute("src") !== src) img.src = src;
+    const row = document.querySelector(`[data-row="mood:${m}"]`);
+    row.hidden = b.hidden;
+    row.firstElementChild.textContent = text;
+    if (!b.hidden) shown.push([m, text]);
+  }
+  const who = [kinds.has("3d") && model && (model.title || model.file), kinds.has("2d") && f && f.title].filter(Boolean).map((t) => `„${t}“`).join(" und ");
+  $("moodNote").textContent = shown.length > 1 ? `Hier steht nur, was ${who || "dein Avatar"} kann.` : `${who || "Dein Avatar"} hat keine eigenen Stimmungen. Bei 2D-Figuren kannst du unter „2D-Figuren“ Bilder dafür hinzufügen.`;
+  $("linkNames").textContent = "Weitere Namen: " + [
+    ...shown.map(([m, text]) => `mood/${m}${text === moodLabel(m) ? "" : ` für ${text}`}`),
+    ...ACTIONS.filter(([a]) => !a.startsWith("mood:")).map(([a]) => a.replace(":", "/")),
+  ].join(", ");
+  $("askBox").hidden = !png?.ask;
+  if (png?.ask) $("askText").textContent = `Bei „${png.title}“ ist nicht klar, welches Bild zu welcher Miene gehört. Ordne sie einmal zu, damit die Erkennung das richtige zeigt.`;
+  $("assignRow").hidden = !png || png.ask || !statesOf(png).length;
+  for (const li of document.querySelectorAll("[data-face]")) {
+    const m = li.dataset.face;
+    const to = png ? png.faces[m] : m;
+    const only3d = png && kinds.has("3d") && (!model?.moods || model.moods.includes(m));
+    const src = png && to ? png.images["mood_" + to] : "";
+    const img = li.querySelector(".result img");
+    img.hidden = !src;
+    if (src && img.getAttribute("src") !== src) img.src = src;
+    li.querySelector(".result span").textContent = !png ? "" : to ? `Zeigt „${stateLabel(png, to)}“` : only3d ? "Nur im 3D-Avatar zu sehen" : "Zeigt bei dieser Figur nichts";
+  }
+}
+for (const b of document.querySelectorAll("[data-mood]")) {
+  const text = Object.assign(document.createElement("span"), { textContent: b.lastChild.textContent.trim() });
+  b.lastChild.remove();
+  b.append(Object.assign(new Image(), { alt: "", hidden: true }), text);
+}
+
+// Live-Balken in der Anleitung
+let facesAt = 0;
+for (const li of document.querySelectorAll("[data-face]")) {
+  const meter = document.createElement("div");
+  meter.className = "meter";
+  meter.setAttribute("aria-hidden", "true");
+  meter.append(document.createElement("i"), Object.assign(document.createElement("b"), { style: "left: 70%" }));
+  const result = Object.assign(document.createElement("div"), { className: "result" });
+  result.append(Object.assign(new Image(), { alt: "", hidden: true }), document.createElement("span"));
+  li.append(meter, result);
+}
+function showFaces(live) {
+  if (live) facesAt = Date.now();
+  for (const li of document.querySelectorAll("[data-face]")) {
+    const score = live?.seen ? live.scores[li.dataset.face] : 0;
+    li.querySelector(".meter i").style.width = Math.min(100, (score / (live?.need || 1)) * 70) + "%";
+    li.querySelector(".meter").classList.toggle("open", !!live && score > live.need);
+    li.classList.toggle("hit", live?.name === li.dataset.face);
+  }
+}
+$("guideCalibrate").onclick = () => $("calibrate").click();
+
+// Zustände den erkannten Mienen zuordnen
+let faceTarget = null;
+function openFaces(id) {
+  const f = figures.find((x) => x.id === id);
+  if (!f) return;
+  faceTarget = id;
+  $("faceTitle").textContent = `Mienen für „${f.title}“`;
+  $("faceRows").replaceChildren(...Object.keys(f.faces).map((face) => {
+    const set = document.createElement("fieldset");
+    set.append(Object.assign(document.createElement("legend"), { textContent: moodLabel(face) }));
+    for (const m of ["", ...statesOf(f)]) {
+      const label = document.createElement("label");
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: face, value: m, checked: (f.faces[face] || "") === m });
+      const box = document.createElement("span");
+      if (m) box.append(Object.assign(new Image(), { src: f.images["mood_" + m], alt: "" }), Object.assign(document.createElement("small"), { textContent: stateLabel(f, m) }));
+      else box.textContent = "nichts";
+      label.append(input, box);
+      set.append(label);
+    }
+    return set;
+  }));
+  say("faceError", "", true);
+  $("faceDialog").showModal();
+  $("faceRows").querySelector("input:checked").focus();
+}
+async function saveFaces(id, faces) {
+  try {
+    await post("/api/figures/states", { id, faces });
+    if ($("faceDialog").open) $("faceDialog").close();
+    await loadFigures();
+  } catch (err) {
+    say($("faceDialog").open ? "faceError" : "message", "Hat nicht geklappt: " + err.message, true);
+  }
+}
+const NO_FACES = { happy: null, angry: null, sad: null, surprised: null };
+$("faceForm").onsubmit = (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  saveFaces(faceTarget, Object.fromEntries(Object.keys(NO_FACES).map((m) => [m, form.get(m) || null])));
+};
+$("faceSkip").onclick = () => saveFaces(faceTarget, NO_FACES);
+$("askOpen").onclick = $("assign").onclick = () => openFaces(settings.figure);
+$("askSkip").onclick = () => saveFaces(settings.figure, NO_FACES);
+
 function showMood() {
   for (const b of document.querySelectorAll("[data-mood]")) {
     const on = b.dataset.mood === mood;
@@ -609,14 +745,96 @@ function showAutoMood(state) {
   const live = state.windows.some((w) => w.camera);
   $("autoState").textContent = !settings.camera || !live ? "Braucht ein offenes Avatar-Fenster mit Kamera."
     : byHand ? `„${name(mood)}“ ist von Hand gewählt und bleibt, bis du auf Neutral gehst.`
-    : `Gerade erkannt: ${name(state.faceMood)}.`;
-  $("autoCal").hidden = settings.neutral_face.length > 0;
+    : `Gerade erkannt: ${name(state.faceMood)}.${settings.neutral_face.length ? "" : " Noch nicht kalibriert, das ist der wichtigste Schritt in der Anleitung."}`;
+  if (Date.now() - facesAt > 1500) showFaces(null);
 }
 $("auto_mood").onchange = (e) => change({ auto_mood: e.target.checked });
 $("mood_sense").oninput = () => (document.querySelector("output[for=mood_sense]").textContent = Math.round($("mood_sense").value * 100) + " %");
 $("mood_sense").onchange = (e) => change({ mood_sense: Number(e.target.value) });
 
 // AFK
+let sleepKey = "";
+let sleepTarget = null;
+let sleepRate = 6; // Bilder pro Sekunde für Serien
+function showSleep(state) {
+  const rows = [];
+  if (kinds.has("3d")) rows.push(["3D-Avatar", settings.model, state.sleep3d]);
+  if (kinds.has("2d")) rows.push([`2D: ${figureNow()?.title || "Figur"}`, settings.figure, state.sleep2d]);
+  const key = JSON.stringify(rows);
+  if (key === sleepKey) return; // nicht jede Sekunde neu bauen, sonst verliert man den Fokus
+  sleepKey = key;
+  $("sleepList").replaceChildren(...rows.map(([title, id, image]) => {
+    const li = document.createElement("li");
+    const pic = Object.assign(document.createElement("span"), { className: "pic" });
+    if (image) pic.append(Object.assign(new Image(), { src: image.url, alt: "" }));
+    else pic.textContent = "–";
+    const pick = button(image ? "Ersetzen" : "Bild oder Serie wählen", `${title}: Schlafbild wählen`, () => {
+      sleepTarget = id;
+      $("sleepFile").click();
+    });
+    li.append(pic, Object.assign(document.createElement("b"), { textContent: title }), pick);
+    if (image) {
+      const mode = document.createElement("select");
+      mode.setAttribute("aria-label", `${title}: Wie das Bild erscheint`);
+      mode.append(new Option("statt des Avatars", ""), new Option("über dem Avatar", "1"));
+      mode.value = image.over ? "1" : "";
+      mode.onchange = () => change({ afk_over: [...settings.afk_over.filter((i) => i !== id), ...(mode.value ? [id] : [])] });
+      li.append(mode, button("Entfernen", `${title}: Schlafbild entfernen`, () => sleepRequest(id, { method: "DELETE" }, "Schlafbild entfernt."), true));
+    }
+    return li;
+  }));
+}
+async function sleepRequest(id, options, done) {
+  try {
+    await request("/api/afk-image?id=" + encodeURIComponent(id), { ...options, headers: { "X-Avatar": "1" } });
+    say("sleepMessage", done);
+    await loadFigures();
+    poll();
+  } catch (err) {
+    say("sleepMessage", "Hat nicht geklappt: " + err.message, true);
+  }
+}
+// Mehrere Einzelbilder zu einem animierten PNG verbinden, alle auf die Größe des ersten
+async function seriesOf(files) {
+  const list = [...files].sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true }));
+  const first = await createImageBitmap(list[0]);
+  const { width: w, height: h } = first;
+  if (list.length > MAX_FRAMES || list.length * w * h > MAX_FRAME_PIXELS) throw new Error(`Das sind zu viele Bilder für diese Größe. Höchstens ${Math.min(MAX_FRAMES, Math.floor(MAX_FRAME_PIXELS / (w * h)))}.`);
+  const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });
+  const ctx = canvas.getContext("2d");
+  const pngs = [];
+  for (const file of list) {
+    const image = await createImageBitmap(file);
+    const k = Math.min(w / image.width, h / image.height);
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(image, (w - image.width * k) / 2, h - image.height * k, image.width * k, image.height * k);
+    image.close();
+    const blob = await new Promise((ok) => canvas.toBlob(ok, "image/png"));
+    pngs.push(new Uint8Array(await blob.arrayBuffer()));
+  }
+  return new Blob([animatedPng(pngs, pngs.map(() => 1 / sleepRate), 0, w, h)], { type: "image/png" });
+}
+$("sleepRate").oninput = (e) => {
+  sleepRate = Number(e.target.value);
+  document.querySelector("output[for=sleepRate]").textContent = `${sleepRate} ${sleepRate === 1 ? "Bild" : "Bilder"} pro Sekunde`;
+};
+$("sleepFile").onchange = async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  const wrong = files.find((f) => !/^image\/(png|webp)$/.test(f.type));
+  if (wrong) return say("sleepMessage", `„${wrong.name}“ ist kein PNG oder WebP.`, true);
+  const id = sleepTarget;
+  say("sleepMessage", "Wird gespeichert …");
+  try {
+    const body = files.length > 1 ? await seriesOf(files) : files[0];
+    if (body.size > 20 * 1024 * 1024) throw new Error("Zusammen sind das mehr als 20 MB. Nimm weniger oder kleinere Bilder.");
+    await sleepRequest(id, { method: "POST", body }, files.length > 1 ? `Serie aus ${files.length} Bildern gespeichert. Mit „Schlafen legen“ kannst du sie ansehen.` : "Gespeichert. Mit „Schlafen legen“ kannst du es ansehen.");
+  } catch (err) {
+    say("sleepMessage", "Hat nicht geklappt: " + err.message, true);
+  }
+};
+
 const seconds = (s) => (s < 60 ? `${s} Sekunden` : `${String(Math.round((s / 60) * 10) / 10).replace(".", ",")} ${s === 60 ? "Minute" : "Minuten"}`);
 function showAfk(afk) {
   $("afk").classList.toggle("primary", !!afk);
@@ -657,7 +875,8 @@ $("keys").replaceChildren(...ACTIONS.map(([action, name]) => {
     keys[action] = select.value || null;
     change({ keys });
   };
-  label.append(name, select);
+  label.dataset.row = action;
+  label.append(Object.assign(document.createElement("span"), { textContent: name }), select);
   return label;
 }));
 $("links").replaceChildren(...["mood:happy", "emote:wave", "afk", "show:both"].map((a) => {
@@ -666,9 +885,7 @@ $("links").replaceChildren(...["mood:happy", "emote:wave", "afk", "show:both"].m
   code.textContent = `${location.origin}/do/${a.replace(":", "/")}`;
   li.append(code);
   return li;
-}), Object.assign(document.createElement("li"), {
-  textContent: "Weitere Namen: " + ACTIONS.map(([a]) => a.replace(":", "/")).join(", "),
-}));
+}), Object.assign(document.createElement("li"), { id: "linkNames" }));
 
 function showKeys(hotkeys) {
   for (const k of document.querySelectorAll("[data-key]")) {
@@ -866,6 +1083,7 @@ async function loadModels() {
     models = await request("/api/models");
     renderModels();
     renderPreview();
+    renderMoods();
     ensureThumbs();
   } catch (err) {
     say("modelMessage", "Modelle lassen sich nicht laden: " + err.message, true);
@@ -1063,6 +1281,7 @@ async function loadFigures() {
     figures = await request("/api/figures");
     renderFigures();
     renderPreview();
+    renderMoods();
   } catch (err) {
     say("figureMessage", "2D-Figuren lassen sich nicht laden: " + err.message, true);
   }
@@ -1070,9 +1289,10 @@ async function loadFigures() {
 
 // Bilder für Stimmungen: jedes wird beim Auswählen sofort gespeichert
 let moodTarget = null;
+let added = new Set(); // gerade hinzugefügte, noch leere Plätze
 const STATE_ENDS = ["", "_mouth", "_blink", "_both"];
 const slotOf = (m, end) => (m === "afk" ? "afk" + end : m === "neutral" ? end.slice(1) || "normal" : "mood_" + m + end);
-function openMoods(id, hint = "") {
+function openMoods(id) {
   const f = figures.find((x) => x.id === id);
   if (!f) return;
   const names = f.names || {};
@@ -1124,10 +1344,16 @@ function openMoods(id, hint = "") {
     return li;
   };
   $("moodTitle").textContent = `Stimmungen für „${f.title}“`;
-  $("moodList").replaceChildren(...MOODS.map(row), row(["afk", "AFK"]));
+  $("moodList").replaceChildren(...MOODS.filter(([m]) => filled(m) || added.has(m)).map(row), row(["afk", "AFK"]));
+  const free = MOODS.filter(([m]) => !filled(m) && !added.has(m));
+  $("moodAdd").hidden = !free.length;
+  $("moodAddSelect").replaceChildren(new Option("Platz wählen …", ""), ...free.map(([m, text]) => new Option(text, m)));
+  $("moodAddSelect").onchange = (e) => {
+    added.add(e.target.value);
+    openMoods(id);
+  };
   if (!$("moodDialog").open) {
     say("moodError", "", true);
-    say("moodHint", hint);
     $("moodDialog").showModal();
   }
 }
@@ -1145,6 +1371,7 @@ async function moodRequest(target, options) {
   try {
     await request("/api/figures?" + new URLSearchParams(target), { ...options, headers: { "X-Avatar": "1" } });
     say("moodError", "", true);
+    added.delete(target.slot.split("_")[1]);
     await loadFigures();
     openMoods(target.id);
   } catch (err) {
@@ -1160,6 +1387,7 @@ $("moodFile").onchange = (e) => {
   moodRequest(moodTarget, { method: "POST", body: file });
 };
 $("moodClose").onclick = () => $("moodDialog").close();
+$("moodDialog").onclose = () => (added = new Set());
 
 async function removeFigure(f) {
   if (!confirm(`„${f.title}“ von diesem Rechner löschen?`)) return;
@@ -1183,7 +1411,6 @@ async function importFigure(file) {
   let id = null;
   try {
     let states = {};
-    let guessed = false;
     let still = 0;
     if (/\.save$/i.test(file.name)) {
       const data = parseSave(await file.text());
@@ -1196,14 +1423,14 @@ async function importFigure(file) {
       const read = (await isVeado(file)) ? await readVeado(await file.arrayBuffer()) : null;
       still = read?.still || 0;
       const body = read ? JSON.stringify({ states: read.states }) : file;
-      ({ id, moods: states, guessed } = await request("/api/figures/import?" + new URLSearchParams({ name }), { method: "POST", headers, body }));
+      ({ id, moods: states } = await request("/api/figures/import?" + new URLSearchParams({ name }), { method: "POST", headers, body }));
     }
     await loadFigures();
     await change({ figure: id });
     // Zeigen, welcher Zustand auf welcher Stimmung gelandet ist
-    const extra = MOODS.slice(1).filter(([m]) => m in states).map(([m, label]) => `„${states[m]}“ ist ${label}${settings.keys["mood:" + m] ? ` (${settings.keys["mood:" + m]})` : ""}`);
+    const extra = MOODS.slice(1).filter(([m]) => m in states).map(([m]) => `„${states[m]}“${settings.keys["mood:" + m] ? ` (${settings.keys["mood:" + m]})` : ""}`);
     say("figureMessage", `„${name}“ ist da und ausgewählt.` + (extra.length ? ` Zustände: ${extra.join(", ")}.` : "") + (still ? ` ${still === 1 ? "Eine Animation war" : still + " Animationen waren"} zu groß und ${still === 1 ? "steht" : "stehen"} still (höchstens 300 Bilder und 20 MB).` : "") + " Jetzt oben „2D-Avatar öffnen“.");
-    if (guessed) openMoods(id, "Die Datei verrät nicht, welcher Zustand welche Stimmung ist. Ordne sie hier kurz zu.");
+    if (figures.find((f) => f.id === id)?.ask) openFaces(id);
   } catch (err) {
     if (id) await request("/api/figures?id=" + encodeURIComponent(id), { method: "DELETE", headers }).catch(() => {});
     say("figureMessage", "Import hat nicht geklappt: " + err.message, true);
