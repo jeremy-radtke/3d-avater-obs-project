@@ -6,6 +6,7 @@ import { createMic } from "./mic.js";
 const $ = (id) => document.getElementById(id);
 let models = [];
 let figures = [];
+let windows = [];
 let settings = null;
 let has3d = false;
 let mood = "neutral";
@@ -50,8 +51,10 @@ function show(state) {
   if (document.activeElement !== $("zoom") || !busy) $("zoom").value = settings.zoom;
   showZoom();
   showInputs();
+  windows = state.windows;
   if (changed) renderModels();
   if (figureChanged) renderFigures();
+  renderPreview();
 
   mood = state.mood;
   showMood();
@@ -534,15 +537,47 @@ setInterval(showLog, 2000);
 
 // ---------- Modelle ----------
 
-const thumbUrl = (m) => `/api/thumb?id=${encodeURIComponent(m.id)}&v=${m.size}`;
+const thumbUrl = (m) => `/api/thumb?id=${encodeURIComponent(m.id)}&v=${m.thumbV ?? m.size}`;
 const title = (m) => (m.title || m.file.replace(/\.vrm$/i, "")).replace(/_/g, " ");
+
+// Große Vorschau oben: die 2D-Figur, wenn das 2D-Fenster offen ist, sonst das 3D-Modell
+function renderPreview() {
+  if (!settings) return;
+  const img = $("previewImg");
+  const ph = $("previewPh");
+  const win2d = windows.some((w) => w.kind === "2d");
+  let src = null;
+  let name = "Dein Avatar";
+  let fig = false;
+  if (win2d && settings.figure) {
+    const f = [COMIC, ...figures].find((x) => x.id === settings.figure);
+    if (f) {
+      src = f.images.normal;
+      name = f.title;
+      fig = true;
+    }
+  } else {
+    const m = models.find((x) => x.id === settings.model);
+    if (m) {
+      name = title(m);
+      if (m.hasThumb) src = thumbUrl(m);
+    }
+  }
+  $("modelName").textContent = name;
+  img.classList.toggle("fig", fig && !!src);
+  if (src) {
+    if (img.getAttribute("src") !== src) img.src = src; // läuft jede Sekunde, nur bei Wechsel laden
+    img.hidden = false;
+    ph.hidden = true;
+  } else {
+    img.hidden = true;
+    ph.hidden = false;
+    ph.textContent = name; // Platzhalter mit dem Namen, bis ein Bild da ist
+  }
+}
 
 function renderModels() {
   const active = models.find((m) => settings && m.id === settings.model);
-  $("modelName").textContent = active ? title(active) : "Dein Avatar";
-  $("previewImg").hidden = !(active && active.hasThumb);
-  if (active && active.hasThumb) $("previewImg").src = thumbUrl(active);
-
   $("models").replaceChildren(...models.map((m) => {
     const li = $("card").content.cloneNode(true).firstElementChild;
     const q = (s) => li.querySelector(s);
@@ -552,6 +587,12 @@ function renderModels() {
     if (m.hasThumb) {
       q("img").src = thumbUrl(m);
       q("img").hidden = false;
+      q(".ph").hidden = true;
+    } else {
+      // noch kein Bild: Platzhalter mit dem Namen
+      q("img").hidden = true;
+      q(".ph").hidden = false;
+      q(".ph").textContent = title(m);
     }
     const mb = (m.size / 1e6).toFixed(0) + " MB";
     q(".meta").textContent = m.error ? m.error : [m.author && "von " + m.author, "VRM " + m.vrm, mb].filter(Boolean).join(", ");
@@ -584,9 +625,128 @@ async function loadModels() {
   try {
     models = await request("/api/models");
     renderModels();
+    renderPreview();
+    ensureThumbs();
   } catch (err) {
     say("modelMessage", "Modelle lassen sich nicht laden: " + err.message, true);
   }
+}
+
+// ---------- Vorschaubilder rendern ----------
+
+// Modelle, bei denen das Rendern nicht klappt: nicht bei jedem Laden neu versuchen
+const noThumb = new Set();
+try {
+  for (const id of JSON.parse(sessionStorage.getItem("noThumb") || "[]")) noThumb.add(id);
+} catch {}
+const markNoThumb = (id) => {
+  noThumb.add(id);
+  try {
+    sessionStorage.setItem("noThumb", JSON.stringify([...noThumb]));
+  } catch {}
+};
+
+const modelUrl = (m) => (m.id.startsWith("user/") ? "/models/user/" : "/models/") + encodeURIComponent(m.id.split("/")[1]);
+
+let thumbQueue = [];
+const thumbQueued = new Set();
+let thumbBusy = false;
+function ensureThumbs() {
+  for (const m of models) {
+    if (!m.hasThumb && !m.error && !noThumb.has(m.id) && !thumbQueued.has(m.id)) {
+      thumbQueued.add(m.id);
+      thumbQueue.push(m);
+    }
+  }
+  pumpThumbs();
+}
+// Ein Modell nach dem anderen, damit das Dashboard flüssig bleibt
+async function pumpThumbs() {
+  if (thumbBusy) return;
+  thumbBusy = true;
+  while (thumbQueue.length) {
+    const m = thumbQueue.shift();
+    thumbQueued.delete(m.id);
+    if (m.hasThumb || m.error || noThumb.has(m.id)) continue;
+    try {
+      await renderThumb(m);
+      await loadModels(); // Liste neu holen, da steht jetzt das fertige Bild drin
+    } catch {
+      markNoThumb(m.id); // Platzhalter mit dem Namen, kein erneuter Versuch
+      renderModels();
+      renderPreview();
+    }
+  }
+  thumbBusy = false;
+}
+
+// three.js wird erst geladen, wenn wirklich ein Bild fehlt
+let threeLibs = null;
+async function loadThree() {
+  if (!threeLibs) {
+    const THREE = await import("three");
+    const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+    const { VRMLoaderPlugin, VRMUtils } = await import("@pixiv/three-vrm");
+    threeLibs = { THREE, GLTFLoader, VRMLoaderPlugin, VRMUtils };
+  }
+  return threeLibs;
+}
+
+// Rendert das Modell einmal in ein PNG und schickt es an den Server (Speicher: data/, nicht die VRM-Datei)
+async function renderThumb(m) {
+  const { THREE, GLTFLoader, VRMLoaderPlugin, VRMUtils } = await loadThree();
+  const loader = new GLTFLoader();
+  loader.register((parser) => new VRMLoaderPlugin(parser));
+  const gltf = await new Promise((res, rej) => loader.load(modelUrl(m), res, undefined, rej));
+  const v = gltf.userData.vrm;
+  if (!v) throw new Error("kein VRM-Avatar");
+  VRMUtils.rotateVRM0(v); // VRM 0.x schaut sonst in die falsche Richtung
+  const flip = v.meta?.metaVersion === "0" ? -1 : 1;
+  // Arme aus der T-Pose senken
+  if (v.humanoid) {
+    const l = v.humanoid.getNormalizedBoneNode("leftUpperArm");
+    const r = v.humanoid.getNormalizedBoneNode("rightUpperArm");
+    if (l) l.rotation.z = -1.2 * flip;
+    if (r) r.rotation.z = 1.2 * flip;
+  }
+  v.update(0); // überträgt die Haltung erst auf das sichtbare Modell
+  const scene = new THREE.Scene();
+  scene.add(v.scene);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 0.9));
+  const key = new THREE.DirectionalLight(0xffffff, 2.0);
+  key.position.set(0.4, 1.8, 2.5);
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0xffffff, 0.5);
+  fill.position.set(-0.6, 1.2, 1.5);
+  scene.add(fill);
+  let renderer = null;
+  let blob = null;
+  try {
+    // Ganze Figur möglichst groß ins Bild, auch hohe und breite Modelle
+    v.scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(v.scene, true);
+    const size = box.getSize(new THREE.Vector3());
+    const mid = box.getCenter(new THREE.Vector3());
+    const fov = 25;
+    const dist = (Math.max(size.x, size.y) * 1.1) / (2 * Math.tan((fov * Math.PI) / 360)) + size.z / 2;
+    if (!(dist > 0 && dist < 1e4)) throw new Error("Modell ohne sichtbare Form");
+    const camera = new THREE.PerspectiveCamera(fov, 1, dist / 100, dist * 3);
+    camera.position.set(mid.x, mid.y, mid.z + dist);
+    camera.lookAt(mid);
+    const canvas = document.createElement("canvas");
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setSize(512, 512, false);
+    renderer.setClearColor(0x000000, 0);
+    renderer.render(scene, camera);
+    blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+  } finally {
+    // Modell, Texturen und WebGL-Kontext auch nach einem Fehler freigeben
+    VRMUtils.deepDispose(v.scene);
+    renderer?.dispose();
+    renderer?.forceContextLoss();
+  }
+  if (!blob) throw new Error("kein Bild entstanden");
+  await request("/api/model-thumb?id=" + encodeURIComponent(m.id), { method: "POST", headers: { "X-Avatar": "1" }, body: blob });
 }
 
 async function remove(m) {
@@ -660,6 +820,7 @@ async function loadFigures() {
   try {
     figures = await request("/api/figures");
     renderFigures();
+    renderPreview();
   } catch (err) {
     say("figureMessage", "2D-Figuren lassen sich nicht laden: " + err.message, true);
   }

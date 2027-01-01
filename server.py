@@ -29,6 +29,7 @@ APP = ROOT / "app"
 DATA = ROOT / "data"  # eigene Modelle und Einstellungen, bleibt bei Updates erhalten
 USER_MODELS = DATA / "models"
 FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
+THUMBS = DATA / "thumbs"  # Vorschaubilder, die im Browser aus den Modellen gerendert wurden
 MOODS = ("neutral", "happy", "angry", "sad", "relaxed", "surprised", "tired", "wink", "skeptical", "shocked")
 EMOTES = ("wave", "cheer", "dance", "bow", "jump")
 ACTIONS = [f"mood:{m}" for m in MOODS] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate"]
@@ -366,6 +367,18 @@ def model_path(model_id):
     return path if path.is_file() else None
 
 
+def thumb_name(model_id):
+    return quote(model_id, safe="") + ".png"  # eindeutig, auch bei Leerzeichen und Unterstrichen
+
+
+def stored_thumb(model_id):
+    """Vorschaubild, das das Dashboard im Browser aus dem Modell gerendert hat (liegt nicht in der VRM-Datei)."""
+    if not model_path(model_id):
+        return None
+    t = THUMBS / thumb_name(model_id)
+    return t if t.is_file() else None
+
+
 def read_glb(path):
     with open(path, "rb") as f:
         head = f.read(20)
@@ -448,9 +461,11 @@ def list_models():
             if p.suffix.lower() != ".vrm":
                 continue
             info = cached_info(p)
+            t = stored_thumb(f"{kind}/{p.name}")
             out.append({
                 "id": f"{kind}/{p.name}", "file": p.name, "builtin": kind == "builtin",
-                "size": p.stat().st_size, "hasThumb": info.get("image") is not None,
+                "size": p.stat().st_size, "hasThumb": info.get("image") is not None or t is not None,
+                "thumbV": int(t.stat().st_mtime_ns) if t else p.stat().st_size,
                 **{k: v for k, v in info.items() if k != "image"},
             })
     return out
@@ -751,8 +766,14 @@ class Handler(SimpleHTTPRequestHandler):
         elif url.path == "/api/log":
             self.reply({"started": started, "lines": list(log_lines)})
         elif url.path == "/api/thumb":
-            path = model_path(query.get("id", ""))
+            model_id = query.get("id", "")
+            path = model_path(model_id)
             body, mime = thumbnail(path) if path else (None, None)
+            if not body:
+                # eingebettetes Bild fehlt: gerendertes Vorschaubild nehmen
+                t = stored_thumb(model_id)
+                if t:
+                    body, mime = t.read_bytes(), "image/png"
             self.send_bytes(body, mime) if body else self.reply({"error": "Kein Bild."}, 404)
         elif url.path == "/api/figures":
             self.reply(list_figures())
@@ -840,6 +861,7 @@ class Handler(SimpleHTTPRequestHandler):
         actions = {
             "/api/settings": self.post_settings,
             "/api/models": lambda: self.upload(parse_qs(url.query).get("name", ["modell.vrm"])[0]),
+            "/api/model-thumb": self.save_thumb,
             "/api/figures": self.upload_figure,
             "/api/figures/import": self.import_veadomini,
             "/api/update": self.post_update,
@@ -983,11 +1005,33 @@ class Handler(SimpleHTTPRequestHandler):
                 while target.exists():
                     target, n = USER_MODELS / f"{base} {n}.vrm", n + 1
                 os.replace(tmp, target)
+                # neu geladen: das alte Vorschaubild darf nicht stehen bleiben
+                (THUMBS / thumb_name(f"user/{target.name}")).unlink(missing_ok=True)
         finally:
             if tmp.exists():
                 tmp.unlink()
         log(f"Modell hinzugefügt: {target.name}")
         return {"id": f"user/{target.name}"}
+
+    def save_thumb(self):
+        """Vorschaubild fürs Dashboard: ein PNG, das der Browser einmal aus dem Modell gerendert hat."""
+        self.close_connection = True
+        model_id = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+        if not model_path(model_id):
+            raise UserError("Dieses Modell gibt es nicht mehr.")
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= MAX_IMAGE:
+            raise UserError("Die Datei ist leer oder zu groß.")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise UserError("Übertragung abgebrochen.")
+        if image_type(body[:12]) != "image/png":
+            raise UserError("Bitte ein PNG-Bild schicken.")
+        with lock:
+            THUMBS.mkdir(parents=True, exist_ok=True)
+            (THUMBS / thumb_name(model_id)).write_bytes(body)
+        log(f"Vorschaubild gespeichert: {model_id.split('/', 1)[1]}")
+        return {"ok": True}
 
     def upload_figure(self):
         """Ein Bild pro Aufruf: ohne id entsteht eine neue Figur, mit id kommt ein Bild dazu."""
@@ -1078,6 +1122,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not path or not model_id.startswith("user/"):
             raise UserError("Nur eigene Modelle lassen sich entfernen.")
         path.unlink()
+        (THUMBS / thumb_name(model_id)).unlink(missing_ok=True)  # Vorschaubild mit weg
         if settings["model"] == model_id:
             write_settings({"model": DEFAULTS["model"]})
         log(f"Modell entfernt: {path.name}")
