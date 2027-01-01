@@ -1,5 +1,5 @@
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
-import { createMic } from "./mic.js";
+import { createMic, openDevice, findDevice } from "./mic.js";
 
 export const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 export const MODEL_URL =
@@ -191,11 +191,15 @@ export function createTracker({ video, onUpdate }) {
     fpsFrames: 0,
     fpsTime: performance.now(),
     statusEl: null,
-    input: { camera: true, mouth: "camera", mic: 0.7 },
+    input: { camera: true, mouth: "camera", mic: 0.7, camDevice: "", micDevice: "" },
     cam: { jaw: 0, mouthFunnel: 0, mouthPucker: 0 }, // Mund laut Kamera, ohne Stimme
   };
   let busy = false;
   let failed = null;
+  // Für welche Auswahl Kamera und Mikrofon gerade offen sind, und ob das gewählte Gerät dabei fehlt
+  const opened = { cam: null, mic: null };
+  const missing = { cam: false, mic: false };
+  const keyOf = (device) => device?.id || "";
 
   function setStatus(msg, ok = false) {
     if (!state.statusEl) return;
@@ -207,10 +211,12 @@ export function createTracker({ video, onUpdate }) {
     setStatus("Modell wird geladen (einmalig, danach lokal)...");
     if (!state.landmarker) state.landmarker = await createLandmarker();
     setStatus("Kamera wird angefragt...");
-    video.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 } },
-      audio: false,
-    });
+    opened.cam = keyOf(state.input.camDevice);
+    const cam = await openDevice("video", { width: { ideal: 640 }, height: { ideal: 480 } }, state.input.camDevice);
+    missing.cam = cam.missing;
+    video.srcObject = cam.stream;
+    // Abgezogen: beim nächsten Abgleich startet sie neu, notfalls mit dem Standardgerät
+    cam.stream.getVideoTracks()[0].onended = () => video.srcObject === cam.stream && stopCamera();
     await video.play();
     state.camera = true;
   }
@@ -227,13 +233,20 @@ export function createTracker({ video, onUpdate }) {
   // Kamera und Mikrofon so ein- und ausschalten, wie es im Dashboard steht
   async function applyInput() {
     const wantMic = state.input.mouth !== "camera";
+    if (state.camera && (!state.input.camera || opened.cam !== keyOf(state.input.camDevice))) stopCamera();
     if (state.input.camera && !state.camera) await startCamera();
-    if (!state.input.camera && state.camera) stopCamera();
+    if (mic.on && opened.mic !== keyOf(state.input.micDevice)) mic.stop();
     if (wantMic && !mic.on) {
       setStatus("Mikrofon wird angefragt...");
-      await mic.start();
+      opened.mic = keyOf(state.input.micDevice);
+      missing.mic = await mic.start(state.input.micDevice);
     }
     if (!wantMic && mic.on) mic.stop();
+  }
+
+  function showRunning(text) {
+    const gone = [missing.cam && state.camera && state.input.camDevice.label, missing.mic && mic.on && state.input.micDevice.label].filter(Boolean);
+    setStatus(gone.length ? `Nicht angeschlossen: ${gone.join(" und ")}. So lange läuft das Standardgerät.` : text, !gone.length);
   }
 
   function report(err) {
@@ -251,7 +264,7 @@ export function createTracker({ video, onUpdate }) {
       state.running = true;
       remember(true);
       startBtn.textContent = "Läuft";
-      setStatus("Läuft. Bild und Ton werden nur auf diesem Rechner ausgewertet, nichts wird gespeichert oder gesendet.", true);
+      showRunning("Läuft. Bild und Ton werden nur auf diesem Rechner ausgewertet, nichts wird gespeichert oder gesendet.");
     } catch (err) {
       remember(false);
       startBtn.disabled = false;
@@ -265,15 +278,18 @@ export function createTracker({ video, onUpdate }) {
   async function setInput(input) {
     state.input = { ...state.input, ...input };
     if (input.calibration) rest = input.calibration;
-    const fits = state.input.camera === state.camera && (state.input.mouth !== "camera") === mic.on;
-    const key = `${state.input.camera} ${state.input.mouth}`;
+    const cam = keyOf(state.input.camDevice);
+    const micKey = keyOf(state.input.micDevice);
+    const fits = state.input.camera === state.camera && (state.input.mouth !== "camera") === mic.on
+      && (!state.camera || opened.cam === cam) && (!mic.on || opened.mic === micKey);
+    const key = [state.input.camera, state.input.mouth, cam, micKey].join("|");
     if (fits) failed = null;
     // Nach einem Fehler nicht jede Sekunde neu nachfragen, erst wieder nach einer Änderung
     if (!state.running || busy || fits || failed === key) return;
     busy = true;
     try {
       await applyInput();
-      setStatus("Läuft.", true);
+      showRunning("Läuft.");
     } catch (err) {
       failed = key;
       report(err);
@@ -281,6 +297,15 @@ export function createTracker({ video, onUpdate }) {
       busy = false;
     }
   }
+
+  // Ist ein fehlendes Gerät wieder da, beim nächsten Abgleich darauf zurückwechseln
+  navigator.mediaDevices?.addEventListener?.("devicechange", async () => {
+    failed = null;
+    if (!missing.cam && !missing.mic) return;
+    const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    if (missing.cam && findDevice(list, "videoinput", state.input.camDevice)) opened.cam = null;
+    if (missing.mic && findDevice(list, "audioinput", state.input.micDevice)) opened.mic = null;
+  });
 
   let blinkAt = performance.now() + 3000;
   let lastFrame = 0;

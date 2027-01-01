@@ -38,7 +38,7 @@ KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
 DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
                 **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9"}
 # Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
-OWN = ("keys", "global_keys", "modifier", "calibration")
+OWN = ("keys", "global_keys", "modifier", "calibration", "cam_device", "mic_device")
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
 SLOTS = ("normal", "mouth", "blink", "both", "rig",  # rig: bewegte Ebenen aus PNGTuber Plus
          *(f"mood_{m}{end}" for m in MOODS[1:] for end in ("", "_mouth", "_blink", "_both")))
@@ -61,6 +61,8 @@ RESTART = 42
 DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait",
             # Mund und Eingabe
             "camera": True, "mouth": "camera", "mic": 0.7,
+            # gewählte Geräte als {"id", "label"}, leer heißt Standard des Systems
+            "cam_device": "", "mic_device": "",
             # Bewegung der 2D-Figuren, 0 ist aus, 1 normal, 2 stark
             "follow_x": 0.0, "follow_y": 0.0, "tilt": 0.0, "bounce": 1.0, "sway": 0.5, "talk_only": False,
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
@@ -124,6 +126,12 @@ def clean_settings(s):
         out["mouth"] = s["mouth"]
     if s.get("modifier") in MODIFIERS:
         out["modifier"] = s["modifier"]
+    for key in ("cam_device", "mic_device"):
+        d = s.get(key)
+        if isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("label"), str) and d["id"]:
+            out[key] = {"id": d["id"][:120], "label": d["label"][:120]}
+        else:
+            out[key] = ""  # Standardgerät des Systems
     cal = s.get("calibration")
     if isinstance(cal, list) and len(cal) == 5 and all(isinstance(x, (int, float)) and abs(x) <= 1.5 for x in cal):
         out["calibration"] = [round(float(x), 4) for x in cal]
