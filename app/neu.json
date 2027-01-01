@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.13.0",
+    "notes": [
+      "AFK: Der Avatar schläft ein, wenn du weg bist, und wacht auf, wenn du zurückkommst",
+      "Von Hand per Taste 8, Dashboard oder Stream Deck. Von selbst nach einer Zeit, die du einstellst",
+      "Eigene PNG-Figuren können ein AFK-Bild bekommen, sonst schließen sie die Augen"
+    ]
+  },
+  {
     "version": "1.12.0",
     "notes": [
       "Eine OBS-Adresse für alles: 2D, 3D, beide oder keiner, live umschaltbar",

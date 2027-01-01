@@ -7,6 +7,7 @@ import { createArmRig } from "./arms3d.js";
 import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, tellReady, OBS } from "./link.js";
 import { createRemote, share, setReact } from "./remote.js";
 import { createMood } from "./mood.js";
+import { createWatch, createSleep, createZzz } from "./afk.js";
 import { createPlace } from "./place.js";
 import { power, setPower, createGate, createMeter } from "./power.js";
 import { createMotion } from "./motion.js";
@@ -32,6 +33,8 @@ const NO_HANDS = { left: null, right: null };
 let react = ALL; // einschränken geht nur auf der OBS-Seite
 const zoom = () => (OBS ? 1 : settings.zoom);
 let settings = { background: "dark", hands: false, zoom: 1, view: "portrait" };
+const sleep = createSleep();
+let afk = null;
 
 const $ = (id) => document.getElementById(id);
 const wrap = $("scene-wrap");
@@ -51,6 +54,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(0x000000, 0);
 wrap.appendChild(renderer.domElement);
+const zzz = createZzz(wrap);
 
 const scene = new THREE.Scene();
 
@@ -210,7 +214,7 @@ function updateIdleBlink(now) {
 }
 
 function applyTracking(m) {
-  const v = tracker.values;
+  const v = sleep.values(tracker.values);
   const yaw = v.yaw.v;
   const pitch = v.pitch.v + m.pitch;
   const roll = v.roll.v + m.roll;
@@ -275,6 +279,23 @@ function applyTracking(m) {
   for (const e of ["sad", "relaxed", "surprised"]) setExpr(e, m.expr[e] * room);
 }
 
+// Das „Zzz“ neben den Kopf setzen, so groß wie der Kopf im Bild
+const headPos = new THREE.Vector3();
+const crown = new THREE.Vector3();
+function placeZzz() {
+  const bone = vrm?.humanoid?.getRawBoneNode("head");
+  zzz.show(bone ? sleep.level : 0);
+  if (!bone || zzz.box.hidden) return;
+  bone.getWorldPosition(headPos);
+  crown.copy(headPos).setY(headPos.y + Math.max(0.15, modelTop - headY));
+  headPos.project(camera);
+  crown.project(camera);
+  const size = Math.max(24, ((crown.y - headPos.y) / 2) * innerHeight * 0.55);
+  const x = ((headPos.x + 1) / 2) * innerWidth;
+  const left = Math.min(innerWidth - size * 1.1, (spot?.mirror ? innerWidth - x : x) + size * 1.1); // nicht aus dem Bild
+  Object.assign(zzz.box.style, { width: size + "px", left: left + "px", top: Math.max(size * 0.1, ((1 - crown.y) / 2) * innerHeight - size * 0.35) + "px" });
+}
+
 let lastDebugDraw = 0;
 function maybeDrawDebug(ts) {
   if (debugEl.classList.contains("hidden")) return;
@@ -310,16 +331,17 @@ const tracker = (OBS ? createRemote : createTracker)({
   hands: handTracker.hands,
   onUpdate: (ts) => {
     if (obsOpen) share(tracker, handTracker.hands, ts); // läuft immer, auch wenn dieses Fenster seltener zeichnet
+    watch?.(ts, settings, afk);
     if (!due(ts, power.draw)) return;
     drawn.hit(ts);
     const dt = Math.min((ts - lastTs) / 1000 || 0, 0.1);
     lastTs = ts;
     updateIdleBlink(ts);
-    applyTracking(mood.update(dt));
+    applyTracking(sleep.update(dt, mood.update(dt)));
     const full = settings.view === "full";
     fullView += ((full ? 1 : 0) - fullView) * (1 - Math.exp(-dt * 5));
-    const armPose = motion?.update(dt, full, walkLimits);
-    if (armRig) armRig(react.hands ? handTracker.hands : NO_HANDS, ts, dt, armPose);
+    const armPose = motion?.update(dt, full, walkLimits, sleep);
+    if (armRig) armRig(react.hands && !sleep.on ? handTracker.hands : NO_HANDS, ts, dt, armPose);
     // Mit Händen etwas weiter weg, damit sie ins Bild passen
     handZoom += ((handTracker.enabled ? 1 : 0) - handZoom) * (1 - Math.exp(-dt * 4));
     const y = headY + (0.02 - 0.1 * handZoom) * fit;
@@ -339,11 +361,26 @@ const tracker = (OBS ? createRemote : createTracker)({
     }
     if (vrm) vrm.update(dt);
     if (!document.hidden) renderer.render(scene, camera);
+    placeZzz();
     maybeDrawDebug(ts);
   },
 });
 
+const watch = OBS ? null : createWatch(tracker);
+
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
+
+// Beim Schlafen ruht die Stimmung, danach kommt sie zurück
+let currentMood = "neutral";
+function showMood() {
+  mood.set(react.moods && !afk ? currentMood : "neutral");
+}
+function setAfk(next) {
+  if (next && !afk) motion?.rest();
+  afk = next;
+  sleep.set(afk);
+  showMood();
+}
 
 // Einstellungen kommen vom Dashboard, Tasten ändern sie ebenfalls dort
 let resumed = false;
@@ -357,7 +394,8 @@ const change = connect("3d", tracker, (state) => {
   obsOpen = !OBS && state.obs > 0;
   usePower(settings.power);
   if (OBS) setReact((react = settings.react_3d));
-  mood.set(react.moods ? state.mood : "neutral");
+  currentMood = state.mood;
+  setAfk(state.afk);
   place.set(settings.place_3d);
   applyBackground(settings.background, tracker.running);
   showModel(settings.model, state.modelUrl);
@@ -417,11 +455,18 @@ window.addEventListener("blur", () => {
 
 // Aus Dashboard, Tasten, Stream Deck und diesem Fenster
 onCommand((c) => {
-  if (c.mood && react.moods) mood.set(c.mood);
+  if (c.mood) {
+    currentMood = c.mood;
+    showMood();
+  }
+  if ("afk" in c) setAfk(c.afk);
   if (c.calibrate && !OBS) calibrate();
-  if (c.emote && react.emotes) motion?.play(c.emote);
+  if (c.emote && react.emotes && !afk) motion?.play(c.emote);
   if (c.center) motion?.reset();
-  if (c.move && freshMove(c) && react.emotes) motion?.move(spot?.mirror ? -c.move[0] : c.move[0], c.move[1], c.run);
+  if (c.move && freshMove(c) && react.emotes) {
+    const [x, z] = afk ? [0, 0] : c.move;
+    motion?.move(spot?.mirror ? -x : x, z, c.run);
+  }
 });
 
 function calibrate() {

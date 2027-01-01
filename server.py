@@ -32,16 +32,16 @@ FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
 THUMBS = DATA / "thumbs"  # Vorschaubilder, die im Browser aus den Modellen gerendert wurden
 MOODS = ("neutral", "happy", "angry", "sad", "relaxed", "surprised", "tired", "wink", "skeptical", "shocked")
 EMOTES = ("wave", "cheer", "dance", "bow", "jump")
-ACTIONS = [f"mood:{m}" for m in MOODS] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
+ACTIONS = [f"mood:{m}" for m in MOODS] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
 REACT = ("mouth", "head", "hands", "moods", "emotes")  # worauf ein Avatar in OBS reagiert
 # Ohne weitere Tasten, damit es nichts mit Buchstaben und Textfeldern zu tun bekommt
 KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
 DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
-                **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9"}
+                **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9", "afk": "8"}
 # Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
 OWN = ("keys", "global_keys", "modifier", "calibration", "cam_device", "mic_device", "power")
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
-SLOTS = ("normal", "mouth", "blink", "both", "rig",  # rig: bewegte Ebenen aus PNGTuber Plus
+SLOTS = ("normal", "mouth", "blink", "both", "rig", "afk",  # rig: bewegte Ebenen aus PNGTuber Plus
          *(f"mood_{m}{end}" for m in MOODS[1:] for end in ("", "_mouth", "_blink", "_both")))
 STATE_ENDS = ("", "_mouth", "_blink", "_both")  # ein Zustand sind bis zu vier Bilder
 MAX_STATE_NAME = 40
@@ -80,11 +80,13 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "show": "3d", "front": "2d",
             "react_3d": dict.fromkeys(REACT, True), "react_2d": dict.fromkeys(REACT, True),
             "power": "normal",
+            # AFK: von selbst nach so vielen Sekunden ohne Gesicht und Stimme
+            "afk_auto": False, "afk_after": 30.0,
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
             "calibration": [0.0, 0.0, 0.0, 0.0, 0.0],
             # Tasten, global gelten sie mit Zusatztaste auch in anderen Programmen
             "keys": DEFAULT_KEYS, "global_keys": False, "modifier": "ctrl+shift"}
-RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2)}
+RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2), "afk_after": (10, 600)}
 
 lock = threading.RLock()
 figure_lock = threading.RLock()
@@ -100,6 +102,7 @@ httpd = None
 update_info = {"latest": None, "error": None, "notes": []}
 listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
 mood = "neutral"
+afk = None  # "auto" oder "manual", solange der Avatar schläft
 previous = None  # Version vor dem letzten Update
 obs_view = None  # Bildgröße der zuletzt gesehenen OBS-Quelle
 hotkeys = {"run": 0, "failed": [], "error": None, "ready": False}
@@ -165,11 +168,13 @@ def clean_settings(s):
         out["calibration"] = [round(float(x), 4) for x in cal]
     if isinstance(s.get("keys"), dict):
         out["keys"], used = {}, set()
+        free = {a: k for a, k in DEFAULT_KEYS.items() if k not in s["keys"].values()}
         for action in ACTIONS:
-            key = s["keys"].get(action)
+            # Neue Befehle bekommen ihre Standardtaste, wenn sie noch frei ist
+            key = s["keys"][action] if action in s["keys"] else free.get(action)
             out["keys"][action] = key if key in KEYS and key not in used else None
             used.add(out["keys"][action])
-    for key in ("hands", "camera", "talk_only", "global_keys"):
+    for key in ("hands", "camera", "talk_only", "global_keys", "afk_auto"):
         if isinstance(s.get(key), bool):
             out[key] = s[key]
     for key, (low, high) in RANGES.items():
@@ -189,6 +194,8 @@ def write_settings(changes):
         merged = clean_settings({**settings, **{k: v for k, v in changes.items() if k in DEFAULTS}})
         settings.update(merged)
         save_json(SETTINGS, settings)
+    if afk == "auto" and not settings["afk_auto"]:
+        set_afk(None)
 
 
 def save_json(path, data):
@@ -241,6 +248,16 @@ def broadcast(data, track=False):
             listener.put(body, track)
 
 
+def set_afk(kind):
+    global afk
+    with lock:
+        if afk == kind:
+            return
+        afk = kind
+    broadcast({"afk": kind})
+    log({"auto": "AFK: niemand da", "manual": "AFK eingeschaltet"}.get(kind, "AFK beendet"))
+
+
 def run_action(action):
     global mood
     if action not in ACTIONS:
@@ -252,6 +269,8 @@ def run_action(action):
         broadcast({"mood": mood})
     elif kind == "emote":
         broadcast({"emote": name})
+    elif kind == "afk":
+        set_afk(None if afk else "manual")
     elif kind == "show":
         write_settings({"show": name})
         broadcast({"sync": True})
@@ -961,7 +980,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply({"error": "Nicht erlaubt."}, 403)
         try:
             run_action(path.strip("/").replace("/", ":"))
-            self.reply({"ok": True, "mood": mood})
+            self.reply({"ok": True, "mood": mood, "afk": afk})
         except UserError as e:
             self.reply({"error": str(e)}, 404)
 
@@ -1079,9 +1098,14 @@ class Handler(SimpleHTTPRequestHandler):
                 raise UserError("Ungültige Anfrage.")
             # nr sortiert überholte Anfragen aus, sonst läuft die Figur nach dem Loslassen weiter
             broadcast({"move": m, "run": data.get("run") is True, "from": str(data.get("from"))[:40], "nr": int(data.get("nr", 0))})
+        elif "afk" in data:  # das Avatar-Fenster meldet, ob jemand da ist
+            if data["afk"] is not True:
+                set_afk(None)
+            elif settings["afk_auto"] and not afk:
+                set_afk("auto")
         else:
             run_action(str(data.get("do")))
-        return {"mood": mood}
+        return {"mood": mood, "afk": afk}
 
     def post_track(self):
         size = int(self.headers.get("Content-Length") or 0)
@@ -1305,7 +1329,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def delete_figure_image(self, figure_id, slot):
         path = figure_dir(figure_id)
-        if not path or slot not in SLOTS or not slot.startswith("mood_"):
+        if not path or slot not in SLOTS or not (slot == "afk" or slot.startswith("mood_")):
             raise UserError("Dieses Bild gibt es nicht.")
         for s in {slot, slot + "_blink", slot + "_both"} & set(SLOTS) if not slot.endswith("_mouth") else {slot, slot[:-6] + "_both"}:
             (path / s).unlink(missing_ok=True)
@@ -1373,7 +1397,7 @@ def state():
             "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
             "previous": previous,
-            "mood": mood, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
+            "mood": mood, "afk": afk, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
             "obsScene": any(x.kind == "scene" for x in listeners), "obsKinds": sorted({x.kind for x in listeners if x.obs and x.kind in ("2d", "3d")}),
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],

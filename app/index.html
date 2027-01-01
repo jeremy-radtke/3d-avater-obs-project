@@ -195,6 +195,21 @@
         <p class="note">Geht in 3D und 2D. Dieselbe Stimmung nochmal schaltet zurück auf Neutral. Für eigene 2D-Figuren kannst du unter „2D-Figuren“ pro Stimmung ein Bild hinterlegen.</p>
       </div>
       <div class="box">
+        <h3>AFK</h3>
+        <p class="note">Der Avatar schläft ein, solange du weg bist. Danach kommt deine Stimmung zurück.</p>
+        <div class="row">
+          <button type="button" id="afk"><kbd data-key="afk"></kbd> <span>Schlafen legen</span></button>
+          <span id="afkState" class="note" role="status"></span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="afk_auto" role="switch" />
+          <span><b>Von selbst einschlafen</b><small id="afkHow"></small></span>
+        </label>
+        <label class="slider" id="afkAfter" for="afk_after"><span><b>Nach</b><output for="afk_after"></output></span>
+          <input type="range" id="afk_after" min="10" max="300" step="10" />
+        </label>
+      </div>
+      <div class="box">
         <label class="switch">
           <input type="checkbox" id="global_keys" role="switch" />
           <span><b>Tasten auch in Spielen und anderen Programmen</b><small>Stimmungen und Emotes gehen dann überall, mit einer Zusatztaste davor.</small></span>
@@ -453,7 +468,7 @@
   <dialog id="moodDialog" aria-labelledby="moodTitle">
     <h2 id="moodTitle">Bilder für Stimmungen</h2>
     <p id="moodHint" class="message"></p>
-    <p class="note">Passt ein Bild nicht zur Stimmung, verschieb es. Ist der Platz belegt, tauschen die beiden. Neue Bilder als PNG oder WebP, so groß wie das normale.</p>
+    <p class="note">Passt ein Bild nicht zur Stimmung, verschieb es. Ist der Platz belegt, tauschen die beiden. Ganz unten ist Platz für ein AFK-Bild, sonst nimmt der Avatar „Augen zu“. Neue Bilder als PNG oder WebP, so groß wie das normale.</p>
     <p id="moodError" class="message bad" role="alert"></p>
     <ul id="moodList" class="mood-list"></ul>
     <input type="file" id="moodFile" accept="image/png,image/webp" hidden />

@@ -11,9 +11,10 @@ const BONES = [
 ];
 const { sin, cos, abs, max, PI } = Math;
 
-function standing(t) {
-  const breath = sin(t * 1.6) * 0.012;
-  return { spine: [breath, 0, 0], leftUpperArm: [0, 0, -ARM_DOWN - breath], rightUpperArm: [0, 0, ARM_DOWN + breath] };
+function standing(t, sleep) {
+  const s = sleep?.level || 0;
+  const breath = sin(t * 1.6) * 0.012 * (1 - s) + (sleep?.breath || 0) * 0.03;
+  return { spine: [breath + 0.07 * s, 0, 0], leftUpperArm: [0, 0, -ARM_DOWN - breath], rightUpperArm: [0, 0, ARM_DOWN + breath] };
 }
 
 function walking(phase, run) {
@@ -131,6 +132,11 @@ export function createMotion(vrm, flip) {
     play(name) {
       if (EMOTES[name]) emote = { ...EMOTES[name], t: 0 };
     },
+    // Stehen bleiben, zum Beispiel zum Schlafen
+    rest() {
+      goal.x = goal.z = 0;
+      emote = null;
+    },
     // Zurück in die Mitte
     reset() {
       goal.x = goal.z = 0;
@@ -138,7 +144,7 @@ export function createMotion(vrm, flip) {
     },
 
     // Liefert die Armhaltung, die Arme setzt arms3d.js zusammen mit der Handerkennung
-    update(dt, canWalk, limits) {
+    update(dt, canWalk, limits, sleep) {
       clock += dt;
       const moving = canWalk && (goal.x || goal.z);
       const ease = (speed) => 1 - Math.exp(-dt * speed);
@@ -159,7 +165,7 @@ export function createMotion(vrm, flip) {
       }
       heading = turnTo(heading, moving ? Math.atan2(goal.x, goal.z) : 0, ease(9));
 
-      let pose = moving ? walking(phase, goal.run) : standing(clock);
+      let pose = moving ? walking(phase, goal.run) : standing(clock, sleep);
       if (emote) {
         emote.t += dt;
         if (emote.t >= emote.time) emote = null;

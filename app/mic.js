@@ -52,6 +52,9 @@ export function createMic() {
     get db() {
       return db;
     },
+    get open() {
+      return open;
+    },
     vowels,
     // Liefert true, wenn das gewählte Mikrofon fehlt und der Standard läuft
     async start(saved) {

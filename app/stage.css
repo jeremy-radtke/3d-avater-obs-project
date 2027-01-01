@@ -242,3 +242,52 @@ html.obs,
 .obs .avatar-wrap {
   position: fixed;
 }
+
+/* AFK: kleines Zzz, steigt auf und verblasst */
+.zzz {
+  position: absolute;
+  left: 74%;
+  top: 3%;
+  width: 26%;
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+
+.zzz[hidden] {
+  display: none;
+}
+
+.zzz svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.zzz g {
+  opacity: 0;
+  animation: zzz 3.6s linear infinite;
+}
+
+.zzz g:nth-child(2) {
+  animation-delay: 1.2s;
+}
+
+.zzz g:nth-child(3) {
+  animation-delay: 2.4s;
+}
+
+.zzz path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 1.5px #20242e) drop-shadow(0 0 1.5px #20242e) drop-shadow(0 0 1.5px #20242e);
+}
+
+@keyframes zzz {
+  0% { opacity: 0; transform: translate(0, 76px) scale(0.5); }
+  20% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(62px, 0) scale(1.15); }
+}
