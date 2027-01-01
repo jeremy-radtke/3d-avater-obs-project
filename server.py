@@ -30,6 +30,7 @@ USER_MODELS = DATA / "models"
 FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
 SLOTS = ("normal", "mouth", "blink", "both", "rig")  # rig: bewegte Ebenen aus PNGTuber Plus
 SETTINGS = DATA / "settings.json"
+PROFILES = DATA / "profile.json"
 
 REPO = "jeremy-radtke/3d-avater-obs-project"
 BRANCH = "main"
@@ -44,7 +45,12 @@ MAX_MODEL = 300 * 1024 * 1024
 MAX_IMAGE = 20 * 1024 * 1024
 MAX_RIG = 100 * 1024 * 1024
 RESTART = 42
-DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait"}
+DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait",
+            # Mund und Eingabe
+            "camera": True, "mouth": "camera", "mic": 0.5,
+            # Bewegung der 2D-Figuren, 0 ist aus, 1 normal, 2 stark
+            "follow_x": 0.0, "follow_y": 0.0, "tilt": 0.0, "bounce": 1.0, "sway": 0.5, "talk_only": False}
+RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2)}
 
 lock = threading.RLock()
 update_lock = threading.Lock()
@@ -94,11 +100,20 @@ def clean_settings(s):
         out["background"] = s["background"]
     if s.get("view") in ("portrait", "full"):
         out["view"] = s["view"]
-    out["hands"] = bool(s.get("hands"))
-    try:
-        out["zoom"] = min(2.0, max(0.2, float(s.get("zoom", 1.0))))
-    except (TypeError, ValueError):
-        pass
+    if s.get("mouth") in ("camera", "mic", "both"):
+        out["mouth"] = s["mouth"]
+    for key in ("hands", "camera", "talk_only"):
+        if isinstance(s.get(key), bool):
+            out[key] = s[key]
+    for key, (low, high) in RANGES.items():
+        try:
+            value = float(s.get(key, out[key]))
+        except (TypeError, ValueError):
+            continue
+        if low <= value <= high:
+            out[key] = value
+        elif value == value:  # kein NaN
+            out[key] = float(low if value < low else high)
     return out
 
 
@@ -106,10 +121,22 @@ def write_settings(changes):
     with lock:
         merged = clean_settings({**settings, **{k: v for k, v in changes.items() if k in DEFAULTS}})
         settings.update(merged)
-        DATA.mkdir(exist_ok=True)
-        tmp = SETTINGS.with_suffix(".tmp")
-        tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
-        os.replace(tmp, SETTINGS)
+        save_json(SETTINGS, settings)
+
+
+def save_json(path, data):
+    DATA.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_profiles():
+    try:
+        saved = json.loads(PROFILES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    return {str(k): v for k, v in saved.items() if isinstance(v, dict)} if isinstance(saved, dict) else {}
 
 
 # ---------- Modelle ----------
@@ -468,6 +495,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply(state())
         elif url.path == "/api/models":
             self.reply(list_models())
+        elif url.path == "/api/profiles":
+            self.reply(read_profiles())
         elif url.path == "/api/log":
             self.reply({"started": started, "lines": list(log_lines)})
         elif url.path == "/api/thumb":
@@ -523,6 +552,8 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/figures": self.upload_figure,
             "/api/figures/import": self.import_veadomini,
             "/api/update": self.post_update,
+            "/api/profiles": self.post_profile,
+            "/api/profiles/load": self.load_profile,
             "/api/restart": self.post_restart,
             "/api/quit": self.post_quit,
         }
@@ -536,7 +567,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_DELETE(self):
         url = urlsplit(self.path)
         target = parse_qs(url.query).get("id", [""])[0]
-        action = self.delete_figure if url.path == "/api/figures" else self.delete_model
+        action = {"/api/figures": self.delete_figure, "/api/profiles": self.delete_profile}.get(url.path, self.delete_model)
         self.handle_write(lambda: action(target))
 
     def post_settings(self):
@@ -550,6 +581,47 @@ class Handler(SimpleHTTPRequestHandler):
         if settings["model"] != before:
             log(f"Modell gewechselt: {settings['model'].split('/', 1)[1]}")
         return state()
+
+    def post_profile(self):
+        """Speichert die aktuellen Einstellungen oder die aus einer Datei unter einem Namen."""
+        data = self.body_json()
+        name = str(data.get("name", "")).strip()[:60]
+        if not name:
+            raise UserError("Bitte einen Namen eingeben.")
+        given = data.get("settings", settings)
+        if not isinstance(given, dict):
+            raise UserError("Das ist keine Profil-Datei.")
+        with lock:
+            profiles = read_profiles()
+            if name not in profiles and len(profiles) >= 50:
+                raise UserError("Mehr als 50 Profile gehen nicht.")
+            # Fehlende Modelle beim Namen behalten, sie können später noch dazukommen
+            keep = {k: given[k] for k in ("model", "figure") if isinstance(given.get(k), str) and len(given[k]) < 200}
+            profiles[name] = {**clean_settings(given), **keep}
+            save_json(PROFILES, profiles)
+        log(f"Profil gespeichert: {name}")
+
+    def load_profile(self):
+        name = str(self.body_json().get("name", ""))
+        profile = read_profiles().get(name)
+        if profile is None:
+            raise UserError("Dieses Profil gibt es nicht mehr.")
+        missing = []
+        if not model_path(str(profile.get("model"))):
+            missing.append("das 3D-Modell")
+        if profile.get("figure") != DEFAULTS["figure"] and not figure_dir(str(profile.get("figure"))):
+            missing.append("die 2D-Figur")
+        write_settings({**DEFAULTS, **profile})
+        log(f"Profil geladen: {name}")
+        return {**state(), "missing": missing}
+
+    def delete_profile(self, name):
+        with lock:
+            profiles = read_profiles()
+            if profiles.pop(name, None) is None:
+                raise UserError("Dieses Profil gibt es nicht mehr.")
+            save_json(PROFILES, profiles)
+        log(f"Profil gelöscht: {name}")
 
     def upload(self, name):
         self.close_connection = True  # bei Abbruch bleibt sonst Rest im Kanal
@@ -682,7 +754,7 @@ def note_window(q):
                 log(f"{q['kind'].upper()}-Fenster verbunden")
             fps = q.get("fps", "")
             windows[q["win"]] = {
-                "kind": q["kind"], "camera": q.get("camera") == "1", "face": q.get("face") == "1",
+                "kind": q["kind"], "camera": q.get("camera") == "1", "mic": q.get("mic") == "1", "face": q.get("face") == "1",
                 "fps": int(fps) if fps.isdecimal() and len(fps) < 5 else 0, "seen": time.time(),
             }
 
@@ -717,9 +789,9 @@ def draw(url):
     cols, rows = shutil.get_terminal_size((80, 24))
     cols = max(40, cols)
     up = int(time.time() - started)
-    cam = next((w for w in s["windows"] if w["camera"]), None)
-    avatar = "Kamera läuft" + (f", {cam['fps']} FPS" if cam else "") if cam else (
-        "Fenster offen, Kamera aus" if s["windows"] else "kein Fenster offen")
+    cam = next((w for w in s["windows"] if w["camera"] or w["mic"]), None)
+    live = cam and " und ".join(n for n, on in (("Kamera", cam["camera"]), ("Mikrofon", cam["mic"])) if on)
+    avatar = f"{live} an, {cam['fps']} FPS" if cam else "Fenster offen, noch nicht gestartet" if s["windows"] else "kein Fenster offen"
     new = update_state() if update_info["latest"] else None
     lines = [
         ("1", "3D-AVATAR  " + s["version"]), ("", ""),

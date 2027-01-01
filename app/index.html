@@ -11,7 +11,9 @@
   <header class="top">
     <a class="brand" href="#start"><img src="icon.svg" alt="" width="30" height="30" />3D-Avatar</a>
     <nav aria-label="Bereiche">
-      <a href="#bewegen">Bewegen</a>
+      <a href="#mund">Mund</a>
+      <a href="#profile">Profile</a>
+      <a href="#bewegen">Laufen</a>
       <a href="#modelle">3D-Modelle</a>
       <a href="#figuren">2D-Figuren</a>
       <a href="#obs">Mit OBS verbinden</a>
@@ -30,7 +32,7 @@
       </div>
       <div class="panel">
         <h1 id="modelName">Dein Avatar</h1>
-        <p class="lead">Öffne das Avatar-Fenster, starte dort die Kamera und nimm das Fenster in OBS auf.</p>
+        <p class="lead">Öffne das Avatar-Fenster, klick dort auf „Starten“ und nimm das Fenster in OBS auf.</p>
         <div class="row">
           <button id="open3d" class="primary" type="button">3D-Avatar öffnen</button>
           <button id="open2d" type="button">2D-Avatar öffnen</button>
@@ -60,6 +62,73 @@
         </label>
         <p id="message" class="message" role="status"></p>
       </div>
+    </section>
+
+    <section id="mund">
+      <h2>Mund und 2D-Bewegung</h2>
+      <div class="columns">
+        <div class="box">
+          <h3>Mund bewegen mit</h3>
+          <div class="segments">
+            <label><input type="radio" name="mouth" value="camera" /><span>Kamera</span></label>
+            <label><input type="radio" name="mouth" value="mic" /><span>Mikrofon</span></label>
+            <label><input type="radio" name="mouth" value="both" /><span>Beides</span></label>
+          </div>
+          <div id="micBox">
+            <label class="slider" for="mic"><span><b>Empfindlichkeit</b><output for="mic"></output></span>
+              <input type="range" id="mic" data-setting="mic" min="0" max="1" step="0.05" />
+            </label>
+            <div class="meter" aria-hidden="true"><i id="level"></i><b id="threshold"></b></div>
+            <p class="note" id="micNote"></p>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="camera" data-setting="camera" role="switch" />
+            <span><b>Kamera nutzen</b><small>Aus: nur Mikrofon, die Figur blinzelt von selbst.</small></span>
+          </label>
+        </div>
+        <div class="box">
+          <h3>Bewegung der 2D-Figuren</h3>
+          <div class="row" role="group" aria-label="Voreinstellungen">
+            <button type="button" data-preset="pngtuber">PNGTuber</button>
+            <button type="button" data-preset="head">Kopf folgen</button>
+            <button type="button" data-preset="both">Beides</button>
+            <button type="button" data-preset="off">Aus</button>
+          </div>
+          <label class="slider" for="bounce"><span><b>Hüpfen beim Reden</b><output for="bounce"></output></span>
+            <input type="range" id="bounce" data-setting="bounce" min="0" max="2" step="0.1" />
+          </label>
+          <label class="slider" for="sway"><span><b>Schwingen beim Reden</b><output for="sway"></output></span>
+            <input type="range" id="sway" data-setting="sway" min="0" max="2" step="0.1" />
+          </label>
+          <label class="slider" for="follow_x"><span><b>Kopf links und rechts</b><output for="follow_x"></output></span>
+            <input type="range" id="follow_x" data-setting="follow_x" min="0" max="2" step="0.1" />
+          </label>
+          <label class="slider" for="follow_y"><span><b>Kopf hoch und runter</b><output for="follow_y"></output></span>
+            <input type="range" id="follow_y" data-setting="follow_y" min="0" max="2" step="0.1" />
+          </label>
+          <label class="slider" for="tilt"><span><b>Kopf neigen</b><output for="tilt"></output></span>
+            <input type="range" id="tilt" data-setting="tilt" min="0" max="2" step="0.1" />
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="talk_only" data-setting="talk_only" role="switch" />
+            <span><b>Dem Kopf nur beim Reden folgen</b><small>Der Comic-Kopf folgt dir immer direkt.</small></span>
+          </label>
+        </div>
+      </div>
+      <p id="inputMessage" class="message" role="status"></p>
+    </section>
+
+    <section id="profile">
+      <h2>Profile</h2>
+      <p class="note">Merkt sich alle Einstellungen, auch Modell und Figur. Modelle selbst stecken nicht in der Datei.</p>
+      <form id="profileForm" class="row">
+        <input id="profileName" class="text" aria-label="Name für das Profil" placeholder="Name, z. B. Stream" maxlength="60" required autocomplete="off" />
+        <button type="submit">Aktuelles speichern</button>
+        <button id="profileImport" type="button">Aus Datei laden</button>
+        <input type="file" id="profileFile" accept=".json,application/json" hidden />
+      </form>
+      <p id="profileMessage" class="message" role="status"></p>
+      <ul id="profiles" class="profiles"></ul>
     </section>
 
     <section id="bewegen">
@@ -141,7 +210,7 @@
         <label><input type="radio" name="os" value="win" /><span>Windows</span></label>
       </div>
       <ol class="steps">
-        <li><b>Avatar-Fenster öffnen</b>Oben auf „3D-Avatar öffnen“ oder „2D-Avatar öffnen“ klicken, im neuen Fenster „Kamera starten“ und den Zugriff erlauben.</li>
+        <li><b>Avatar-Fenster öffnen</b>Oben auf „3D-Avatar öffnen“ oder „2D-Avatar öffnen“ klicken, im neuen Fenster „Starten“ und den Zugriff erlauben.</li>
         <li><b>Hintergrund auf Grün stellen</b>Oben im Dashboard oder mit <kbd>G</kbd> im Avatar-Fenster. Die Knöpfe im Avatar-Fenster verschwinden dann automatisch.</li>
         <li data-os="mac"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „macOS-Bildschirmaufnahme“, Methode „Fensteraufnahme“ und das Fenster „Avatar 3D“ oder „Avatar 2D“ wählen. Mauszeiger ausblenden.</li>
         <li data-os="win"><b>Fenster in OBS aufnehmen</b>Unter Quellen auf <b class="in">+</b>, dann „Fensteraufnahme“ und das Fenster „Avatar 3D“ oder „Avatar 2D“ wählen. Bleibt es schwarz, die Aufnahmemethode auf „Windows 10“ stellen. Mauszeiger ausblenden.</li>
@@ -157,10 +226,11 @@
       <details><summary>Irgendwas hängt</summary><p>Unten unter „Programm“ zuerst das Avatar-Fenster neu laden, dann das Programm neu starten. Die Kamera geht danach von selbst wieder an.</p></details>
       <details><summary>Avatar friert in OBS ein</summary><p>Das Avatar-Fenster darf nicht minimiert oder komplett verdeckt sein. Browser halten unsichtbare Fenster an.</p></details>
       <details><summary>Das Fenster fehlt in OBS oder ist schwarz</summary><p data-os="mac">Systemeinstellungen, „Datenschutz &amp; Sicherheit“, „Bildschirmaufnahme“: OBS erlauben und OBS neu starten.</p><p data-os="win">In den Eigenschaften der Fensteraufnahme eine andere Aufnahmemethode wählen.</p></details>
-      <details><summary>Kamera startet nicht</summary><p>Zugriff im Browser für diese Seite erlauben. Prüfe auch, ob ein anderes Programm die Kamera gerade benutzt.</p></details>
+      <details><summary>Kamera oder Mikrofon startet nicht</summary><p>Zugriff im Browser für diese Seite erlauben. Prüfe auch, ob ein anderes Programm die Kamera gerade benutzt.</p></details>
+      <details><summary>Der Mund geht bei jedem Geräusch auf oder gar nicht</summary><p>Oben unter „Mund“ die Empfindlichkeit verschieben. Der Balken muss beim Reden über die Markierung gehen und in Ruhe darunter bleiben.</p></details>
       <details><summary>Hände werden schlecht erkannt</summary><p>Setz dich etwas weiter weg, sorg für Licht von vorn und halte die Hände nicht übereinander oder vors Gesicht. Die Tiefe wird nur geschätzt, weil es eine einzelne Kamera ist.</p></details>
       <details><summary>Es ruckelt</summary><p>Hände ausschalten, andere Programme schließen oder ein kleineres Modell nehmen. <kbd>D</kbd> im Avatar-Fenster zeigt die Bilder pro Sekunde.</p></details>
-      <details><summary>Was passiert mit meinem Kamerabild?</summary><p>Es wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates.</p></details>
+      <details><summary>Was passiert mit Kamerabild und Ton?</summary><p>Beides wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates.</p></details>
     </section>
 
     <section id="update">

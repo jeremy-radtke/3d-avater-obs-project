@@ -28,7 +28,7 @@ const handTracker = createHandTracker();
 addTrackingSource(handTracker.source);
 const drawArms = createArms($("armsG"));
 const figure = createFigure($("figure"), $("avatar"));
-let settings = { background: "dark", hands: false, zoom: 1, figure: "builtin/comic" };
+let settings = { background: "dark", hands: false, zoom: 1, figure: "builtin/comic", follow_x: 0, follow_y: 0, tilt: 0, bounce: 1, sway: 0.5, talk_only: false };
 let lastTs = 0;
 
 // Kamera, FaceLandmarker und Glättung kommen aus tracking.js (geteilt mit der VRM-Version)
@@ -37,7 +37,7 @@ const tracker = createTracker({
   onUpdate: (ts) => {
     maybeDrawDebug(ts);
     render(ts);
-    figure.update(S, ts);
+    figure.update(S, ts, settings);
     // Gezeichnete Figuren haben eigene Arme im Bild, dort nur die Hände zeigen
     drawArms(handTracker.hands, ts, Math.min((ts - lastTs) / 1000 || 0, 0.1), !figure.active);
     lastTs = ts;
@@ -46,7 +46,6 @@ const tracker = createTracker({
 const S = tracker.values;
 
 startBtn.addEventListener("click", () => tracker.start(startBtn, statusEl));
-resumeCamera(startBtn);
 
 const startMs = performance.now();
 
@@ -136,8 +135,13 @@ function setStatus(text) {
 }
 
 // Einstellungen kommen vom Dashboard, Tasten ändern sie ebenfalls dort
+let resumed = false;
 const change = connect("2d", tracker, (state) => {
   settings = state.settings;
+  if (!resumed) {
+    resumed = true;
+    resumeCamera(startBtn); // erst jetzt ist klar, ob Kamera oder Mikrofon gefragt sind
+  }
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
   document.body.style.setProperty("--zoom", settings.zoom);

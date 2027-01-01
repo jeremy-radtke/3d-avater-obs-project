@@ -1,6 +1,6 @@
 # 3D-Avatar für OBS
 
-Ein 3D- oder 2D-Avatar, der live deinem Gesicht und deinen Händen folgt. Läuft lokal im Browser, mit Dashboard für Modelle, Hintergrund und OBS-Anleitung. Das Kamerabild wird weder gespeichert noch verschickt.
+Ein 3D- oder 2D-Avatar, der live deinem Gesicht, deinen Händen und deiner Stimme folgt. Läuft lokal im Browser, mit Dashboard für Modelle, Hintergrund und OBS-Anleitung. Kamerabild und Ton werden weder gespeichert noch verschickt.
 
 ## Installieren
 
@@ -24,6 +24,8 @@ Beim Start öffnet sich das Dashboard. Dort stehen auch die Schritte für OBS un
 
 Eigene 3D-Modelle brauchen das Format `.vrm`, eigene 2D-Figuren ein bis vier PNG-Bilder. Avatare aus veadotube mini 1.4 (`.veadomini`) und PNGTuber Plus (`.save`) lassen sich importieren. Live2D ist nicht dabei, weil der Hersteller für solche Programme eine eigene Genehmigung verlangt.
 
+Der Mund folgt der Kamera, dem Mikrofon oder beidem. Nur mit Mikrofon geht es auch ganz ohne Kamera. Einstellungen lassen sich im Dashboard als Profil speichern und als Datei weitergeben.
+
 Tasten im Avatar-Fenster: `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messwerte. Nur in 3D: `F` ganzer Körper, Pfeiltasten laufen, `Shift` rennen, `1` bis `5` Emotes, `0` zur Mitte.
 
 ## Update veröffentlichen
@@ -40,6 +42,7 @@ In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
 - `server.py`: lokaler Webserver, Terminal-Anzeige, Updater
 - `app/index.html`, `dashboard.js`, `dashboard.css`: Dashboard
 - `app/3d.html`, `avatar3d.js`: 3D-Avatar (VRM)
+- `app/mic.js`: Mundbewegung über das Mikrofon
 - `app/motion.js`: Laufen und Emotes
 - `app/arms3d.js`: Arme und Finger der 3D-Modelle
 - `app/2d.html`, `avatar2d.js`, `arms2d.js`, `figure2d.js`, `rig2d.js`: 2D-Comic, Hände und eigene Figuren

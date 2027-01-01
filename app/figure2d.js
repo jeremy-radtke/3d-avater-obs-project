@@ -7,7 +7,8 @@ export function createFigure(box, svg) {
   let current = "builtin/comic";
   let talking = false;
   let closed = false;
-  let bounce = 0;
+  let energy = 0; // 0 still, 1 redet
+  let phase = 0;
   let last = 0;
   let rig = null;
 
@@ -47,7 +48,8 @@ export function createFigure(box, svg) {
       }
     },
 
-    update(v, ts) {
+    // m: Regler aus dem Dashboard, jeweils 0 (aus) bis 2 (stark)
+    update(v, ts, m) {
       const dt = Math.min((ts - last) / 1000 || 0, 0.1);
       last = ts;
       if (!api.active) return;
@@ -56,15 +58,24 @@ export function createFigure(box, svg) {
       const blink = (blinkScale(v.blinkL.v) + blinkScale(v.blinkR.v)) / 2;
       closed = blink > (closed ? 0.4 : 0.65);
       const slot = (talking && closed && imgs.both && "both") || (talking && imgs.mouth && "mouth") || (closed && imgs.blink && "blink") || "normal";
-      if (rig) rig.draw(ts, talking, closed);
+      if (rig) rig.draw(ts, talking, closed, m.bounce);
       for (const [k, img] of Object.entries(imgs)) img.classList.toggle("on", k === slot);
 
-      bounce += ((talking ? 1 : 0) - bounce) * (1 - Math.exp(-dt * 12));
-      const x = v.yaw.v * 12;
-      const y = v.pitch.v * 10 - (rig ? 0 : bounce * 1.5);
-      const squash = 1 - Math.min(Math.abs(v.yaw.v), 0.6) * 0.12;
+      // Beim Reden hüpfen und schwingen, danach weich auslaufen
+      energy += ((talking ? 1 : 0) - energy) * (1 - Math.exp(-dt * (talking ? 14 : 5)));
+      if (talking || energy > 0.02) phase += dt;
+      else phase = 0;
+      const hop = rig ? 0 : Math.abs(Math.sin(phase * 9)) * energy * m.bounce;
+      const swing = Math.sin(phase * 5.5) * energy * m.sway;
+
+      // Kopf folgen, auf Wunsch nur beim Reden
+      const gate = m.talk_only ? energy : 1;
+      const x = v.yaw.v * 14 * m.follow_x * gate + swing * 1.2;
+      const y = v.pitch.v * 12 * m.follow_y * gate - hop * 4;
+      const turn = v.roll.v * 30 * m.tilt * gate + swing * 3.5;
+      const squash = (1 - hop) * energy * m.bounce * (rig ? 0 : 0.025);
       box.style.transformOrigin = "50% 95%";
-      box.style.transform = `translate(${x}%, ${y}%) rotate(${v.roll.v * 30}deg) scaleX(${squash})`;
+      box.style.transform = `translate(${x}%, ${y}%) rotate(${turn}deg) scale(${1 + squash}, ${1 - squash})`;
     },
   };
   return api;
