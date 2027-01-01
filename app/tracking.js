@@ -374,6 +374,8 @@ export function createTracker({ video, onUpdate }) {
         for (const [k, v] of Object.entries(mouthShapes(level, mic.vowels))) smooth[k].v = state.input.mouth === "mic" ? v : Math.max(smooth[k].v, v);
       }
     }
+    // Stumm: Mund bleibt zu. Ob jemand redet, zählt für AFK trotzdem weiter.
+    if (state.input.muted) for (const k of [...CAM, "ee", "ih", "voice"]) smooth[k].v = 0;
     // Ohne Gesicht im Bild ab und zu von selbst blinzeln
     if (!state.faceSeen) {
       const p = ts - blinkAt;

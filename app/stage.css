@@ -315,3 +315,22 @@ html.obs,
   75% { opacity: 1; }
   100% { opacity: 0; transform: translate(62px, 0) scale(1.15); }
 }
+
+/* Gegenstände an 2D-Figuren */
+.items {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.items.behind {
+  z-index: -2;
+}
+
+.items img {
+  position: absolute;
+  top: 50%;
+  max-width: none;
+  transition: transform 0.18s ease-out, opacity 0.18s;
+}

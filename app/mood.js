@@ -21,10 +21,10 @@ export function createMood() {
   return {
     now,
     set(name) {
-      if (name in MOODS) now.name = name;
+      if (name in MOODS || /^x\d+$/.test(name)) now.name = name; // x1 bis x20 sind freie Zustände eigener Figuren
     },
     update(dt) {
-      const want = MOODS[now.name];
+      const want = MOODS[now.name] || {};
       const k = 1 - Math.exp(-dt * 10);
       now.on += ((now.name === "neutral" ? 0 : 1) - now.on) * k;
       for (const p of PARAMS) now[p] += ((want[p] || 0) - now[p]) * k;

@@ -238,7 +238,7 @@ export async function readVeado(buffer) {
   const states = [];
   const cache = new Map();
   const ids = reader(list);
-  while (ids.left >= 4 && states.length < 10) {
+  while (ids.left >= 4 && states.length < 30) {
     const state = chunks.get(ids.u32());
     if (state?.type !== "MSTA") continue;
     const s = reader(state.data);

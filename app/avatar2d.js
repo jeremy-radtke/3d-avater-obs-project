@@ -2,8 +2,9 @@ import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCa
 import { createHandTracker } from "./hands.js";
 import { createArms } from "./arms2d.js";
 import { createFigure } from "./figure2d.js";
-import { connect, applyBackground, onCommand, sendCommand, actionFor, run, tellReady, OBS } from "./link.js";
+import { connect, applyBackground, onCommand, sendCommand, actionFor, run, tellReady, answerDrags, OBS, PREVIEW } from "./link.js";
 import { createRemote, share, setReact } from "./remote.js";
+import { createItems2d } from "./items2d.js";
 import { createMood } from "./mood.js";
 import { createMoodReport } from "./emotion.js";
 import { createWatch, createSleep, createZzz, createSleepImage } from "./afk.js";
@@ -49,6 +50,8 @@ const wrap = document.querySelector(".avatar-wrap");
 const sleep = createSleep();
 const zzz = createZzz(wrap);
 const sleepImage = createSleepImage(wrap);
+const items = createItems2d(wrap);
+let headPose = { transform: "", origin: "50% 44%" };
 let afk = null;
 let faceMood = "neutral"; // was der Server als erkannt kennt
 
@@ -75,9 +78,10 @@ const tracker = (OBS ? createRemote : createTracker)({
     if (!document.hidden) {
       const v = sleep.values(S);
       render(ts, m, v);
-      figure.update(v, ts, settings, m, sleep.breath);
+      figure.update(v, ts, moves[m.name] ? { ...settings, ...moves[m.name] } : settings, m, sleep.breath);
       const seen = sleepImage.show(sleep);
       $("avatar").style.opacity = $("figure").style.opacity = seen;
+      items.update(figure.active ? figure.pose : headPose, seen);
       zzz.show(sleepImage.used ? 0 : sleep.level);
     }
     // Gezeichnete Figuren haben eigene Arme im Bild, dort nur die Hände zeigen
@@ -110,6 +114,8 @@ function render(now, m, S) {
     "transform",
     `translate(${160 + headTx} ${150 + headTy}) rotate(${rollDeg}) scale(${sx} 1) translate(-160 -150)`
   );
+
+  headPose.transform = `translate(${headTx / 3.2}%, ${headTy / 3.4}%) rotate(${rollDeg}deg)`;
 
   // Parallax: Gesichtsteile bewegen sich mit der Drehung, Haare schwächer in dieselbe Richtung
   featuresG.setAttribute("transform", `translate(${yaw * 25} ${pitch * 18})`);
@@ -191,13 +197,14 @@ let currentMood = "neutral";
 let byHand = false; // per Taste gewählt statt am Gesicht erkannt
 let faces = null; // Zuordnung der Figur: Miene zu Zustand
 let images = null;
+let moves = {}; // eigene Bewegung einzelner Zustände
 function showMood() {
   let name = react.moods && !afk ? currentMood : "neutral";
   if (figure.active) {
     // Am Gesicht erkannt: zeigen, was dieser Miene zugeordnet ist. Ohne eigenes Bild passiert nichts.
     if (!byHand) name = faces?.[name];
     if (!images?.["mood_" + name]) name = "neutral";
-  }
+  } else if (name.startsWith("x")) name = "neutral";
   mood.set(name);
 }
 function setAfk(next) {
@@ -205,6 +212,8 @@ function setAfk(next) {
   sleep.set(afk);
   showMood();
 }
+
+answerDrags(() => wrap.clientWidth, (n, from, dx, dy) => ({ x: from.x + dx, y: from.y + dy, z: from.z }));
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -226,11 +235,13 @@ const change = connect("2d", tracker, (state) => {
   byHand = state.moodByHand;
   faces = state.figureFaces;
   images = state.figureImages;
+  moves = state.figureMoves;
   figure.show(settings.figure, images);
   sleepImage.set(state.sleep2d);
   faceMood = state.faceMood;
   setAfk(state.afk);
-  place.set(settings.place_2d);
+  place.set(PREVIEW ? [0.5, 0, 0.85, 0] : settings.place_2d);
+  items.set(settings.items.filter((i) => i.avatar === settings.figure));
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
   document.body.style.setProperty("--zoom", settings.zoom);
@@ -265,6 +276,7 @@ onCommand((c) => {
     showMood();
   }
   if ("afk" in c) setAfk(c.afk);
+  if ("muted" in c) tracker.setInput({ muted: c.muted });
   if (c.calibrate && !OBS) {
     const pose = tracker.pose;
     if (pose) save({ calibration: pose, neutral_face: tracker.emotion.neutral });

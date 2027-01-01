@@ -2,6 +2,7 @@ import { post, sendCommand, onCommand, sendMove } from "./link.js";
 import { createRig, parseSave } from "./rig2d.js";
 import { readVeado, isVeado, animatedPng, MAX_FRAMES, MAX_FRAME_PIXELS } from "./veado.js";
 import { createMic, findDevice } from "./mic.js";
+import { itemUrl } from "./items2d.js";
 
 const $ = (id) => document.getElementById(id);
 let models = [];
@@ -79,7 +80,9 @@ function show(state) {
   showMood();
   showAutoMood(state);
   showAfk(state.afk);
+  showMuted(state.muted);
   showSleep(state);
+  showItems();
   showKeys(state.hotkeys);
   // Schon vor Version 1.12 angelegte Quellen zeigen fest 2D oder 3D
   const oldSource = state.obs > 0 && !state.obsScene;
@@ -111,6 +114,7 @@ async function poll() {
       await loadModels();
       await loadFigures();
       await loadProfiles();
+      await loadItems();
       checkUpdate();
     }
   } catch {
@@ -574,6 +578,7 @@ const act = (action) => post("/api/command", { do: action }).then((r) => {
   byHand = r.moodByHand;
   showMood();
   showAfk(r.afk);
+  showMuted(r.muted);
 }).catch((err) => say("message", err.message, true));
 
 const IS_MAC = /Mac/.test(navigator.userAgent);
@@ -585,18 +590,29 @@ const ACTIONS = [
   ["center", "Zur Mitte"],
   ["calibrate", "Kalibrieren"],
   ["afk", "AFK an/aus"],
+  ["mute", "Mund stumm an/aus"],
+  ...Array.from({ length: 10 }, (_, i) => ["item:" + (i + 1), "Gegenstand " + (i + 1)]),
   ["show:3d", "OBS zeigt 3D"],
   ["show:2d", "OBS zeigt 2D"],
   ["show:both", "OBS zeigt beide"],
   ["show:none", "OBS zeigt keinen"],
 ];
 const DEFAULT_KEYS = Object.fromEntries([
-  ...MOODS.map(([m], i) => ["mood:" + m, "F" + (i + 1)]),
+  ...MOODS.slice(0, 10).map(([m], i) => ["mood:" + m, "F" + (i + 1)]),
   ...["wave", "cheer", "dance", "bow", "jump"].map((e, i) => ["emote:" + e, String(i + 1)]),
   ["center", "0"],
   ["calibrate", "9"],
   ["afk", "8"],
+  ["mute", "7"],
 ]);
+
+function showMuted(muted) {
+  $("mute").classList.toggle("primary", !!muted);
+  $("mute").setAttribute("aria-pressed", !!muted);
+  $("mute").lastElementChild.textContent = muted ? "Mund wieder einschalten" : "Mund stumm schalten";
+  $("muteState").textContent = muted ? "Der Mund bleibt zu. Dein Mikrofon in OBS ist davon nicht betroffen." : "";
+}
+$("mute").onclick = () => act("mute");
 
 // ---------- Was die Figur kann ----------
 
@@ -619,8 +635,9 @@ function renderMoods() {
   const shown = [];
   for (const b of document.querySelectorAll("[data-mood]")) {
     const m = b.dataset.mood;
-    const in3d = kinds.has("3d") && (!model?.moods || model.moods.includes(m));
-    const in2d = kinds.has("2d") && (!png || m === "neutral" || !!png.images["mood_" + m]);
+    const free = /^x\d/.test(m); // freie Zustände gibt es nur bei eigenen Figuren
+    const in3d = !free && kinds.has("3d") && (!model?.moods || model.moods.includes(m));
+    const in2d = kinds.has("2d") && ((!png && !free) || m === "neutral" || !!png?.images["mood_" + m]);
     const own = png && in2d && m !== "neutral" ? png.names?.[m] : "";
     const text = !own || own === moodLabel(m) ? moodLabel(m) : in3d ? `${moodLabel(m)} (${own})` : own;
     b.hidden = m !== "neutral" && !in3d && !in2d;
@@ -638,7 +655,8 @@ function renderMoods() {
   $("moodNote").textContent = shown.length > 1 ? `Hier steht nur, was ${who || "dein Avatar"} kann.` : `${who || "Dein Avatar"} hat keine eigenen Stimmungen. Bei 2D-Figuren kannst du unter „2D-Figuren“ Bilder dafür hinzufügen.`;
   $("linkNames").textContent = "Weitere Namen: " + [
     ...shown.map(([m, text]) => `mood/${m}${text === moodLabel(m) ? "" : ` für ${text}`}`),
-    ...ACTIONS.filter(([a]) => !a.startsWith("mood:")).map(([a]) => a.replace(":", "/")),
+    ...ACTIONS.filter(([a]) => !/^(mood|item):/.test(a)).map(([a]) => a.replace(":", "/")),
+    "item/1 bis item/10",
   ].join(", ");
   $("askBox").hidden = !png?.ask;
   if (png?.ask) $("askText").textContent = `Bei „${png.title}“ ist nicht klar, welches Bild zu welcher Miene gehört. Ordne sie einmal zu, damit die Erkennung das richtige zeigt.`;
@@ -1297,6 +1315,7 @@ function openMoods(id) {
   if (!f) return;
   const names = f.names || {};
   const filled = (m) => STATE_ENDS.some((end) => f.images[slotOf(m, end)]);
+  const nextFree = MOODS.find(([m]) => m.startsWith("x") && !filled(m) && !added.has(m))?.[0];
   const row = ([m, label]) => {
     const li = document.createElement("li");
     const head = document.createElement("div");
@@ -1311,7 +1330,7 @@ function openMoods(id) {
       const select = document.createElement("select");
       select.dataset.state = m;
       select.setAttribute("aria-label", `${label}: Bilder einer anderen Stimmung zuordnen`);
-      select.append(...MOODS.map(([other, text]) => {
+      select.append(...MOODS.filter(([other]) => filled(other) || !other.startsWith("x") || other === nextFree).map(([other, text]) => {
         const o = new Option(other === m ? "Verschieben nach …" : text + (filled(other) ? " (tauschen)" : ""), other);
         // Neutral darf nie leer werden, dafür braucht der andere Zustand ein Bild mit geschlossenem Mund
         o.disabled = (m === "neutral" && other !== m && !f.images[slotOf(other, "")]) || (other === "neutral" && !f.images[slotOf(m, "")]);
@@ -1323,7 +1342,7 @@ function openMoods(id) {
         await stateRequest(id, { from: m, to });
         document.querySelector(`[data-state="${to}"]`)?.focus();
       };
-      head.append(input, select);
+      head.append(input, select, movesOf(f, m));
     }
     li.append(head, ...(m === "afk" ? [["", "Schläft"]] : [["", "Mund zu"], ["_mouth", "Mund offen"]]).map(([end, text]) => {
       const slot = slotOf(m, end);
@@ -1345,7 +1364,7 @@ function openMoods(id) {
   };
   $("moodTitle").textContent = `Stimmungen für „${f.title}“`;
   $("moodList").replaceChildren(...MOODS.filter(([m]) => filled(m) || added.has(m)).map(row), row(["afk", "AFK"]));
-  const free = MOODS.filter(([m]) => !filled(m) && !added.has(m));
+  const free = MOODS.filter(([m]) => !filled(m) && !added.has(m) && (!m.startsWith("x") || m === nextFree));
   $("moodAdd").hidden = !free.length;
   $("moodAddSelect").replaceChildren(new Option("Platz wählen …", ""), ...free.map(([m, text]) => new Option(text, m)));
   $("moodAddSelect").onchange = (e) => {
@@ -1357,6 +1376,34 @@ function openMoods(id) {
     $("moodDialog").showModal();
   }
 }
+// Bewegung eines Zustands: wie die Figur oder eigene Werte
+const MOVE_NAMES = [["bounce", "Hüpfen beim Reden", 2], ["sway", "Schwingen beim Reden", 2], ["shake", "Zittern", 1], ["float", "Schweben", 1]];
+const movesOpen = new Set(); // bleibt beim Neuzeichnen offen
+function movesOf(f, m) {
+  const box = document.createElement("details");
+  box.className = "moves-of";
+  const own = f.moves?.[m];
+  box.open = movesOpen.has(m);
+  box.ontoggle = () => movesOpen[box.open ? "add" : "delete"](m);
+  const values = own || { bounce: settings.bounce, sway: settings.sway, shake: 0, float: 0 };
+  const save = (moves) => stateRequest(f.id, { mood: m, moves });
+  box.append(Object.assign(document.createElement("summary"), { textContent: own ? "Eigene Bewegung" : "Bewegung: wie eingestellt" }));
+  for (const [key, text, max] of MOVE_NAMES) {
+    const label = Object.assign(document.createElement("label"), { className: "slider" });
+    const out = Object.assign(document.createElement("output"), { textContent: Math.round(values[key] * 100) + " %" });
+    const title = document.createElement("span");
+    title.append(text, out);
+    const input = Object.assign(document.createElement("input"), { type: "range", min: 0, max, step: 0.1, value: values[key] });
+    input.dataset.move = key;
+    input.oninput = () => (out.textContent = Math.round(input.value * 100) + " %");
+    input.onchange = () => save({ ...values, [key]: Number(input.value) });
+    label.append(title, input);
+    box.append(label);
+  }
+  if (own) box.append(button("Zurücksetzen", "Bewegung zurücksetzen", () => save(null), true));
+  return box;
+}
+
 async function stateRequest(id, data) {
   try {
     await post("/api/figures/states", { id, ...data });
@@ -1663,6 +1710,277 @@ function drawPlace() {
     ? `Deine OBS-Quelle ist ${w} x ${h} groß.${Math.abs(ratio - 16 / 9) > 0.05 ? " Stell sie auf die Größe deiner Szene, dann hat der Avatar überall Platz." : ""}`
     : "Sobald die Quelle in OBS läuft, hat diese Fläche die gleiche Form.";
 }
+// ---------- Gegenstände ----------
+
+let shelf = []; // mitgelieferte und hochgeladene Dateien
+let itemKind = null;
+let itemPick = null; // Nummer des gewählten Gegenstands
+let itemDraft = null; // Stand beim Ziehen und Schieben, solange zählt die Abfrage nicht
+let itemTimer = null;
+let itemsKey = "";
+let stageFrame = null;
+const itemAvatar = () => (itemKind === "3d" ? settings.model : settings.figure);
+const allItems = () => itemDraft || settings.items;
+const myItems = () => allItems().filter((i) => i.avatar === itemAvatar()).sort((a, b) => a.n - b.n);
+const titleOf = (file) => shelf.find((f) => f.file === file)?.title || file.split("/")[1];
+const nameOfItem = (i) => i.name || titleOf(i.file);
+// Startwerte, damit die Beispiele gleich richtig sitzen
+const START = {
+  "2d": { partyhut: { y: 0.47, size: 0.36 }, brille: { y: 0.07, size: 0.48 }, tasse: { x: 0.34, y: -0.34, size: 0.26, follow: false } },
+  "3d": { partyhut: { y: 1.15, size: 0.9 }, brille: { y: 0.23, z: 0.6, size: 0.75, front: true }, tasse: { anchor: "chest", x: 0.7, y: -0.1, z: 0.9, size: 0.6 } },
+};
+
+async function loadItems() {
+  try {
+    shelf = await request("/api/items");
+    itemsKey = "";
+    showItems();
+  } catch (err) {
+    say("itemMessage", "Gegenstände lassen sich nicht laden: " + err.message, true);
+  }
+}
+const thumbOf = (file) => {
+  const box = Object.assign(document.createElement("span"), { className: "item-thumb" });
+  if (/\.glb$/i.test(file)) box.textContent = "3D";
+  else box.append(Object.assign(new Image(), { src: itemUrl(file), alt: "" }));
+  return box;
+};
+
+// Speichert höchstens alle 100 ms, am Ende immer
+let itemsSent = Promise.resolve();
+function setItems(items, done = true) {
+  itemDraft = items;
+  const send = () => {
+    itemTimer = null;
+    const value = itemDraft;
+    itemsSent = itemsSent.then(() => change({ items: value })).then(() => {
+      if (itemDraft !== value) return;
+      itemDraft = null;
+      showItems();
+    });
+  };
+  if (done) {
+    clearTimeout(itemTimer);
+    send();
+  } else itemTimer ??= setTimeout(send, 100);
+  showItems();
+}
+function editItem(values, done) {
+  const avatar = itemAvatar();
+  setItems(allItems().map((i) => (i.avatar === avatar && i.n === itemPick ? { ...i, ...values } : i)), done);
+}
+function addItem(file) {
+  const used = myItems().map((i) => i.n);
+  const n = Array.from({ length: 10 }, (_, i) => i + 1).find((i) => !used.includes(i));
+  if (!n) return say("itemMessage", "Mehr als 10 Gegenstände pro Avatar gehen nicht.", true);
+  const normal = itemKind === "3d" ? { y: 1, size: 0.8 } : { y: 0.3, size: 0.35 };
+  const start = START[itemKind][/^builtin\/(\w+)/.exec(file)?.[1]] || normal;
+  itemPick = n;
+  say("itemMessage", "");
+  setItems([...allItems(), { n, file, avatar: itemAvatar(), name: "", anchor: "head", x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, on: true, follow: true, behind: false, front: false, ...start }]);
+  openStage();
+}
+
+const ANCHORS = { head: "Kopf", chest: "Brust", left: "Hand rechts im Bild", right: "Hand links im Bild" };
+function showItems() {
+  if (!settings) return;
+  if (!itemKind) itemKind = kinds.has("3d") ? "3d" : "2d";
+  document.querySelector(`[name=itemKind][value="${itemKind}"]`).checked = true;
+  const mine = myItems();
+  // Namen der Tasten
+  for (let n = 1; n <= 10; n++) {
+    const names = settings.items.filter((i) => i.n === n && (i.avatar === settings.model || i.avatar === settings.figure)).map(nameOfItem);
+    const row = document.querySelector(`[data-row="item:${n}"]`);
+    row.hidden = !names.length;
+    row.firstElementChild.textContent = `Gegenstand ${n}${names.length ? `: ${[...new Set(names)].join(" und ")}` : ""}`;
+  }
+  const item = mine.find((i) => i.n === itemPick);
+  for (const input of $("itemEdit").querySelectorAll("[data-item]")) {
+    if (!item || input.matches(":active")) continue;
+    const key = input.dataset.item;
+    if (input.type === "checkbox") input.checked = item[key];
+    else if (document.activeElement !== input || input.type === "range") input.value = item[key];
+    if (input.type === "range") input.previousElementSibling.lastElementChild.textContent = showValue(key, item[key]);
+  }
+  const key = JSON.stringify([itemKind, itemAvatar(), itemPick, mine.map((i) => [i.n, i.file, i.name, i.on]), shelf, settings.keys]);
+  if (key === itemsKey) return;
+  itemsKey = key;
+  const avatarName = itemKind === "3d" ? models.find((m) => m.id === settings.model)?.title || "dein 3D-Modell" : figureNow()?.title || "deine 2D-Figur";
+  $("itemNote").textContent = `Gerade für „${avatarName}“. Jeder Avatar hat seine eigenen Gegenstände, in Profilen werden sie mitgespeichert.`;
+  $("itemTypes").textContent = itemKind === "3d" ? "PNG, WebP oder 3D-Modelle als GLB, bis 50 MB." : "PNG oder WebP mit durchsichtigem Hintergrund, auch animiert.";
+  $("itemFile").accept = itemKind === "3d" ? ".png,.webp,.glb" : ".png,.webp";
+  $("itemList").replaceChildren(...mine.map((i) => {
+    const li = document.createElement("li");
+    li.classList.toggle("active", i.n === itemPick);
+    const choose = button("", `${nameOfItem(i)} bearbeiten`, () => {
+      itemPick = i.n;
+      showItems();
+      openStage();
+    });
+    choose.className = "choose";
+    const text = Object.assign(document.createElement("span"), { textContent: nameOfItem(i) });
+    choose.append(thumbOf(i.file), text);
+    const k = settings.keys["item:" + i.n];
+    const kbd = Object.assign(document.createElement("kbd"), { textContent: k || "", hidden: !k });
+    const toggle = button(i.on ? "An" : "Aus", `${nameOfItem(i)} ${i.on ? "ausschalten" : "einschalten"}`, () => setItems(allItems().map((x) => (x === i ? { ...x, on: !x.on } : x))));
+    toggle.setAttribute("aria-pressed", i.on);
+    toggle.classList.toggle("primary", i.on);
+    li.append(choose, kbd, toggle);
+    return li;
+  }), ...(mine.length ? [] : [Object.assign(document.createElement("li"), { textContent: "Noch nichts dran. Such dir unten etwas aus." })]));
+  drawItemEdit(item);
+  $("itemShelf").replaceChildren(...shelf.filter((f) => itemKind === "3d" || !f.glb).map((f) => {
+    const cell = document.createElement("div");
+    const pick = button("", `${f.title} hinzufügen`, () => addItem(f.file));
+    pick.classList.add("pic");
+    pick.append(f.glb ? "3D" : Object.assign(new Image(), { src: itemUrl(f.file), alt: "" }));
+    cell.append(pick, Object.assign(document.createElement("small"), { textContent: f.title, title: f.title }));
+    if (!f.builtin) cell.append(button("Löschen", `${f.title} löschen`, () => deleteItemFile(f), true));
+    return cell;
+  }));
+}
+const showValue = (key, v) => (/^r/.test(key) ? Math.round(v) + "°" : key === "size" ? Math.round(v * 100) + " %" : String(Math.round(v * 100) / 100).replace(".", ","));
+function drawItemEdit(item) {
+  $("itemEdit").hidden = !item;
+  if (!item) return $("itemEdit").replaceChildren();
+  const three = itemKind === "3d";
+  const flat = !/\.glb$/i.test(item.file);
+  const slider = (key, text, min, max, step) => {
+    const label = Object.assign(document.createElement("label"), { className: "slider" });
+    const title = document.createElement("span");
+    title.append(Object.assign(document.createElement("b"), { textContent: text }), Object.assign(document.createElement("output"), { textContent: showValue(key, item[key]) }));
+    const input = Object.assign(document.createElement("input"), { type: "range", min, max, step, value: item[key] });
+    input.dataset.item = key;
+    input.oninput = () => editItem({ [key]: Number(input.value) }, false);
+    input.onchange = () => editItem({ [key]: Number(input.value) });
+    label.append(title, input);
+    return label;
+  };
+  const check = (key, text) => {
+    const label = document.createElement("label");
+    const input = Object.assign(document.createElement("input"), { type: "checkbox", checked: item[key] });
+    input.dataset.item = key;
+    input.onchange = () => editItem({ [key]: input.checked });
+    label.append(input, " " + text);
+    return label;
+  };
+  const name = Object.assign(document.createElement("input"), { className: "text", value: item.name, placeholder: titleOf(item.file), maxLength: 40 });
+  name.setAttribute("aria-label", "Name des Gegenstands");
+  name.dataset.item = "name";
+  name.onchange = () => editItem({ name: name.value.trim() });
+  const parts = [name];
+  if (three) {
+    const label = Object.assign(document.createElement("label"), { className: "pick", textContent: "Befestigt an " });
+    const select = document.createElement("select");
+    select.append(...Object.entries(ANCHORS).map(([v, t]) => new Option(t, v)));
+    select.value = item.anchor;
+    select.dataset.item = "anchor";
+    select.onchange = () => editItem({ anchor: select.value, x: 0, y: select.value === "head" ? 1 : 0, z: select.value === "chest" ? 0.9 : 0 });
+    label.append(select);
+    parts.push(label);
+  }
+  parts.push(slider("size", "Größe", 0.05, three ? 4 : 2, 0.01), slider("rz", "Drehen", -180, 180, 1));
+  if (three) parts.push(slider("z", "Nach hinten oder vorn", -3, 3, 0.02), slider("ry", "Seitlich drehen", -180, 180, 1), slider("rx", "Kippen", -180, 180, 1));
+  const checks = Object.assign(document.createElement("div"), { className: "checks" });
+  if (three) checks.append(check("front", "Immer vor Haaren und Gesicht"));
+  else checks.append(check("follow", "Bewegt sich mit"), check("behind", "Hinter der Figur"));
+  const remove = button("Abnehmen", `${nameOfItem(item)} abnehmen`, () => {
+    itemPick = null;
+    setItems(allItems().filter((x) => !(x.avatar === item.avatar && x.n === item.n)));
+  }, true);
+  parts.push(checks, remove);
+  $("itemEdit").replaceChildren(...parts);
+}
+
+async function deleteItemFile(f) {
+  if (!confirm(`„${f.title}“ löschen? Er verschwindet dann bei allen Avataren.`)) return;
+  try {
+    await request("/api/items?id=" + encodeURIComponent(f.file), { method: "DELETE", headers: { "X-Avatar": "1" } });
+    say("itemMessage", `„${f.title}“ ist gelöscht.`);
+    await loadItems();
+    poll();
+  } catch (err) {
+    say("itemMessage", "Hat nicht geklappt: " + err.message, true);
+  }
+}
+$("itemAdd").onclick = () => $("itemFile").click();
+$("itemFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (file.size > 50 * 1024 * 1024) return say("itemMessage", `„${file.name}“ ist größer als 50 MB.`, true);
+  say("itemMessage", `„${file.name}“ wird gespeichert …`);
+  try {
+    const { file: id } = await request("/api/items?name=" + encodeURIComponent(file.name), { method: "POST", headers: { "X-Avatar": "1" }, body: file });
+    await loadItems();
+    addItem(id);
+  } catch (err) {
+    say("itemMessage", "Hat nicht geklappt: " + err.message, true);
+  }
+};
+for (const radio of document.querySelectorAll("[name=itemKind]")) {
+  radio.onchange = () => {
+    itemKind = radio.value;
+    itemPick = null;
+    if (stageFrame) openStage();
+    showItems();
+  };
+}
+
+// Vorschau: der echte Avatar in einem Rahmen. Lädt erst auf Wunsch und verschwindet, wenn man wegscrollt.
+function openStage() {
+  if (stageFrame?.dataset.kind === itemKind) return;
+  stageFrame?.remove();
+  stageFrame = document.createElement("iframe");
+  stageFrame.title = "Vorschau";
+  stageFrame.tabIndex = -1;
+  stageFrame.dataset.kind = itemKind;
+  stageFrame.src = itemKind + ".html?obs=preview";
+  $("itemPreview").hidden = true;
+  $("itemStage").append(stageFrame);
+}
+$("itemPreview").onclick = openStage;
+new IntersectionObserver(([e]) => {
+  if (e.isIntersecting || !stageFrame) return;
+  stageFrame.remove();
+  stageFrame = null;
+  $("itemPreview").hidden = false;
+}, { rootMargin: "300px" }).observe($("itemStage"));
+
+let itemDrag = null;
+let itemDragEnd = false;
+const moveItem = (dx, dy, from) => stageFrame?.contentWindow.postMessage({ drag: { n: itemPick, from, dx, dy } }, location.origin);
+const pickedItem = () => myItems().find((i) => i.n === itemPick);
+const spotOf = ({ x, y, z }) => ({ x, y, z });
+addEventListener("message", (e) => {
+  if (e.origin !== location.origin || e.source !== stageFrame?.contentWindow || e.data?.dragged?.n !== itemPick) return;
+  editItem(spotOf(e.data.dragged), itemDragEnd);
+});
+$("itemStage").onpointerdown = (e) => {
+  const item = pickedItem();
+  if (!item || !stageFrame) return;
+  e.preventDefault();
+  $("itemStage").focus({ preventScroll: true });
+  $("itemStage").setPointerCapture(e.pointerId);
+  itemDrag = { x: e.clientX, y: e.clientY, from: spotOf(item) };
+  itemDragEnd = false;
+};
+$("itemStage").onpointermove = (e) => itemDrag && moveItem(e.clientX - itemDrag.x, e.clientY - itemDrag.y, itemDrag.from);
+$("itemStage").onpointerup = $("itemStage").onpointercancel = (e) => {
+  if (!itemDrag) return;
+  itemDragEnd = true;
+  moveItem(e.clientX - itemDrag.x, e.clientY - itemDrag.y, itemDrag.from);
+  itemDrag = null;
+};
+$("itemStage").onkeydown = (e) => {
+  const step = { ArrowLeft: [-3, 0], ArrowRight: [3, 0], ArrowUp: [0, -3], ArrowDown: [0, 3] }[e.key];
+  const item = pickedItem();
+  if (!step || !item) return;
+  e.preventDefault();
+  itemDragEnd = true;
+  moveItem(...step, spotOf(item));
+};
+
 // Beim Ziehen höchstens alle 100 ms speichern, am Ende immer
 function setPlace(next, done = true) {
   const low = [-0.3, -1, 0.15];
@@ -1760,6 +2078,7 @@ showOs(document.querySelector("[name=os]:checked").value);
 await loadModels();
 await loadFigures();
 await loadProfiles();
+await loadItems();
 fillDevices();
 await poll();
 setInterval(poll, 1000);

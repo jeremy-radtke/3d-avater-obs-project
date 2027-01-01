@@ -26,6 +26,7 @@
       <a href="#bewegen">Laufen</a>
       <a href="#modelle">3D-Modelle</a>
       <a href="#figuren">2D-Figuren</a>
+      <a href="#sachen">Gegenstände</a>
       <a href="#obs">OBS</a>
       <a href="#hilfe">Hilfe</a>
       <a href="#update">Programm<span id="updateDot" class="dot" hidden></span></a>
@@ -111,6 +112,7 @@
             </div>
             <p class="note" id="micNote"></p>
           </div>
+          <div class="row"><button type="button" id="mute"><kbd data-key="mute"></kbd> <span>Mund stumm schalten</span></button><span id="muteState" class="note" role="status"></span></div>
           <label class="switch">
             <input type="checkbox" id="camera" data-setting="camera" role="switch" />
             <span><b>Kamera nutzen</b><small>Aus: nur Mikrofon, die Figur blinzelt von selbst.</small></span>
@@ -191,6 +193,26 @@
           <button type="button" data-mood="wink"><kbd data-key="mood:wink"></kbd> Zwinkern</button>
           <button type="button" data-mood="skeptical"><kbd data-key="mood:skeptical"></kbd> Skeptisch</button>
           <button type="button" data-mood="shocked"><kbd data-key="mood:shocked"></kbd> Geschockt</button>
+          <button type="button" data-mood="x1" hidden><kbd data-key="mood:x1"></kbd> Zustand 11</button>
+          <button type="button" data-mood="x2" hidden><kbd data-key="mood:x2"></kbd> Zustand 12</button>
+          <button type="button" data-mood="x3" hidden><kbd data-key="mood:x3"></kbd> Zustand 13</button>
+          <button type="button" data-mood="x4" hidden><kbd data-key="mood:x4"></kbd> Zustand 14</button>
+          <button type="button" data-mood="x5" hidden><kbd data-key="mood:x5"></kbd> Zustand 15</button>
+          <button type="button" data-mood="x6" hidden><kbd data-key="mood:x6"></kbd> Zustand 16</button>
+          <button type="button" data-mood="x7" hidden><kbd data-key="mood:x7"></kbd> Zustand 17</button>
+          <button type="button" data-mood="x8" hidden><kbd data-key="mood:x8"></kbd> Zustand 18</button>
+          <button type="button" data-mood="x9" hidden><kbd data-key="mood:x9"></kbd> Zustand 19</button>
+          <button type="button" data-mood="x10" hidden><kbd data-key="mood:x10"></kbd> Zustand 20</button>
+          <button type="button" data-mood="x11" hidden><kbd data-key="mood:x11"></kbd> Zustand 21</button>
+          <button type="button" data-mood="x12" hidden><kbd data-key="mood:x12"></kbd> Zustand 22</button>
+          <button type="button" data-mood="x13" hidden><kbd data-key="mood:x13"></kbd> Zustand 23</button>
+          <button type="button" data-mood="x14" hidden><kbd data-key="mood:x14"></kbd> Zustand 24</button>
+          <button type="button" data-mood="x15" hidden><kbd data-key="mood:x15"></kbd> Zustand 25</button>
+          <button type="button" data-mood="x16" hidden><kbd data-key="mood:x16"></kbd> Zustand 26</button>
+          <button type="button" data-mood="x17" hidden><kbd data-key="mood:x17"></kbd> Zustand 27</button>
+          <button type="button" data-mood="x18" hidden><kbd data-key="mood:x18"></kbd> Zustand 28</button>
+          <button type="button" data-mood="x19" hidden><kbd data-key="mood:x19"></kbd> Zustand 29</button>
+          <button type="button" data-mood="x20" hidden><kbd data-key="mood:x20"></kbd> Zustand 30</button>
         </div>
         <p class="note"><span id="moodNote"></span> Dieselbe Stimmung nochmal schaltet zurück auf Neutral.</p>
         <div id="askBox" class="ask" hidden>
@@ -351,6 +373,36 @@
           <li><b>Live2D (<code>.moc3</code>):</b> geht nicht. Der Hersteller verlangt für Programme, die beliebige Modelle laden, eine eigene Genehmigung, auch von Privatpersonen.</li>
         </ul>
       </details>
+    </section>
+
+    <section id="sachen">
+      <div class="head">
+        <h2>Gegenstände</h2>
+        <div class="segments" role="group" aria-label="Für welchen Avatar">
+          <label><input type="radio" name="itemKind" value="3d" /><span>3D</span></label>
+          <label><input type="radio" name="itemKind" value="2d" /><span>2D</span></label>
+        </div>
+      </div>
+      <p id="itemNote" class="note"></p>
+      <div class="box">
+        <div class="items-split">
+          <div>
+            <div id="itemStage" class="item-stage" tabindex="0" role="group" aria-label="Gewählten Gegenstand verschieben, auch mit den Pfeiltasten"><button type="button" id="itemPreview">Vorschau laden</button></div>
+            <p class="note">Gegenstand auswählen, dann hier ziehen. Alles erscheint sofort auch im Avatar-Fenster und in OBS.</p>
+          </div>
+          <div class="group">
+            <ul id="itemList" class="item-list"></ul>
+            <div id="itemEdit" class="group" hidden></div>
+          </div>
+        </div>
+        <div class="group">
+          <b>Hinzufügen</b>
+          <div id="itemShelf" class="item-shelf"></div>
+          <div class="row"><button type="button" id="itemAdd">Eigene Datei hochladen</button><input type="file" id="itemFile" accept=".png,.webp,.glb" hidden /></div>
+          <p class="note"><span id="itemTypes"></span> Prüf bei fremden Dateien die Nutzungsregeln, bevor du damit streamst.</p>
+          <p id="itemMessage" class="message" role="status"></p>
+        </div>
+      </div>
     </section>
 
     <section id="obs">

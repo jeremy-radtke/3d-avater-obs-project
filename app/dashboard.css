@@ -268,3 +268,23 @@ details .group { margin-top: 14px; }
 .sleep-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .sleep-list .pic { flex: none; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 9px; }
 .sleep-list b { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.moves-of { padding: 0; border: 0; }
+.mood-list .moves-of { display: block; }
+.moves-of summary { padding: 4px 0; font-size: 0.9rem; font-weight: 400; color: var(--soft); }
+.moves-of .slider { margin-top: 8px; font-size: 0.9rem; }
+.items-split { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 28px; align-items: start; }
+.item-stage { position: relative; display: grid; place-items: center; aspect-ratio: 1; margin-bottom: 8px; border-radius: 12px; background: var(--stage); overflow: hidden; touch-action: none; cursor: grab; }
+.item-stage:active { cursor: grabbing; }
+.item-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: normal; }
+.item-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.item-list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.item-list li.active { border-color: var(--accent); }
+.item-list .choose { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0; border: 0; background: none; text-align: left; color: inherit; }
+.item-list .choose span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-thumb { flex: none; display: grid; place-items: center; width: 40px; height: 40px; font-size: 0.75rem; }
+.item-thumb img { max-width: 100%; max-height: 100%; }
+.item-shelf { display: flex; flex-wrap: wrap; gap: 10px; }
+.item-shelf > div { display: grid; justify-items: center; gap: 2px; width: 104px; }
+.item-shelf .pic { width: 84px; height: 84px; }
+.item-shelf small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) { .items-split { grid-template-columns: minmax(0, 1fr); } }
