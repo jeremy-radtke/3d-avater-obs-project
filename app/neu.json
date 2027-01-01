@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.10.0",
+    "notes": [
+      "Zustände einer 2D-Figur anderen Stimmungen zuordnen und tauschen",
+      "Zustände lassen sich umbenennen",
+      "Passen die Namen beim Import nicht, hilft dir das Programm gleich beim Zuordnen"
+    ]
+  },
+  {
     "version": "1.9.0",
     "notes": [
       "Patch Notes: Beim Update siehst du, was neu ist",
