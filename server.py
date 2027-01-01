@@ -32,13 +32,14 @@ FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
 THUMBS = DATA / "thumbs"  # Vorschaubilder, die im Browser aus den Modellen gerendert wurden
 MOODS = ("neutral", "happy", "angry", "sad", "relaxed", "surprised", "tired", "wink", "skeptical", "shocked")
 EMOTES = ("wave", "cheer", "dance", "bow", "jump")
-ACTIONS = [f"mood:{m}" for m in MOODS] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate"]
+ACTIONS = [f"mood:{m}" for m in MOODS] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
+REACT = ("mouth", "head", "hands", "moods", "emotes")  # worauf ein Avatar in OBS reagiert
 # Ohne weitere Tasten, damit es nichts mit Buchstaben und Textfeldern zu tun bekommt
 KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
 DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
                 **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9"}
 # Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
-OWN = ("keys", "global_keys", "modifier", "calibration", "cam_device", "mic_device")
+OWN = ("keys", "global_keys", "modifier", "calibration", "cam_device", "mic_device", "power")
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
 SLOTS = ("normal", "mouth", "blink", "both", "rig",  # rig: bewegte Ebenen aus PNGTuber Plus
          *(f"mood_{m}{end}" for m in MOODS[1:] for end in ("", "_mouth", "_blink", "_both")))
@@ -75,6 +76,10 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "follow_x": 0.0, "follow_y": 0.0, "tilt": 0.0, "bounce": 1.0, "sway": 0.5, "talk_only": False,
             # Platz in der OBS-Szene: Mitte, Abstand unten, Größe, gespiegelt
             "place_3d": [0.5, 0.0, 1.0, 0], "place_2d": [0.5, 0.0, 1.0, 0],
+            # Was die OBS-Quelle zeigt, wer vorne steht und worauf jeder reagiert
+            "show": "3d", "front": "2d",
+            "react_3d": dict.fromkeys(REACT, True), "react_2d": dict.fromkeys(REACT, True),
+            "power": "normal",
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
             "calibration": [0.0, 0.0, 0.0, 0.0, 0.0],
             # Tasten, global gelten sie mit Zusatztaste auch in anderen Programmen
@@ -96,7 +101,7 @@ update_info = {"latest": None, "error": None, "notes": []}
 listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
 mood = "neutral"
 previous = None  # Version vor dem letzten Update
-obs_view = None  # Art und Bildgröße der zuletzt gesehenen OBS-Quelle
+obs_view = None  # Bildgröße der zuletzt gesehenen OBS-Quelle
 hotkeys = {"run": 0, "failed": [], "error": None, "ready": False}
 
 
@@ -137,6 +142,12 @@ def clean_settings(s):
         out["view"] = s["view"]
     if s.get("mouth") in ("camera", "mic", "both"):
         out["mouth"] = s["mouth"]
+    for key, allowed in (("show", ("2d", "3d", "both", "none")), ("front", ("2d", "3d")), ("power", ("low", "normal", "high"))):
+        if s.get(key) in allowed:
+            out[key] = s[key]
+    for key in ("react_3d", "react_2d"):
+        given = s.get(key) if isinstance(s.get(key), dict) else {}
+        out[key] = {k: given.get(k) is not False for k in REACT}
     if s.get("modifier") in MODIFIERS:
         out["modifier"] = s["modifier"]
     for key in ("place_3d", "place_2d"):
@@ -198,8 +209,9 @@ def read_profiles():
 # ---------- Befehle und Live-Verbindung ----------
 
 class Listener:
-    def __init__(self, obs):
-        self.obs = obs
+    def __init__(self, obs, kind=None):
+        self.obs = obs  # bekommt Bewegungen
+        self.kind = kind  # "2d", "3d" oder "scene" für die gemeinsame Quelle
         self.ready = threading.Condition()
         self.commands = deque(maxlen=200)
         self.track = None  # nur der neueste Stand zählt
@@ -240,6 +252,9 @@ def run_action(action):
         broadcast({"mood": mood})
     elif kind == "emote":
         broadcast({"emote": name})
+    elif kind == "show":
+        write_settings({"show": name})
+        broadcast({"sync": True})
     else:
         broadcast({kind: True})
 
@@ -954,13 +969,16 @@ class Handler(SimpleHTTPRequestHandler):
         """Dauerverbindung (Server-Sent Events): schickt Befehle sofort an alle offenen Seiten."""
         global last_contact
         keys_only = query.get("keys") == "1"
-        me = Listener(obs=query.get("obs") == "1")
+        scene = query.get("obs") == "scene"
+        me = Listener(query.get("obs") in ("1", "part"), "scene" if scene else query.get("kind"))
+        # Die Teile der gemeinsamen Quelle kommen und gehen beim Umschalten, das gehört nicht ins Protokoll
+        source = scene or query.get("obs") == "1"
         self.close_connection = True
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         listeners.append(me)
-        if me.obs:
+        if source:
             log("OBS-Quelle verbunden")
         if keys_only:
             me.put(json.dumps({"hotkeys": hotkeys["run"]}).encode())
@@ -976,7 +994,7 @@ class Handler(SimpleHTTPRequestHandler):
             pass
         finally:
             listeners.remove(me)
-            if me.obs:
+            if source:
                 log("OBS-Quelle getrennt")
 
     def body_json(self):
@@ -1325,10 +1343,10 @@ class Handler(SimpleHTTPRequestHandler):
 
 def note_window(q):
     global obs_view
-    if q.get("obs") in ("2d", "3d"):
+    if q.get("obs") in ("2d", "3d", "scene"):
         w, h = (int(q.get(k, "")) if re.fullmatch(r"\d{1,5}", q.get(k, "")) else 0 for k in ("w", "h"))
         if w and h:
-            obs_view = {"kind": q["obs"], "w": w, "h": h}
+            obs_view = {"w": w, "h": h}
     if q.get("kind") in ("2d", "3d") and re.fullmatch(r"[\w-]{1,40}", q.get("win", "")):
         with lock:
             if q["win"] not in windows:
@@ -1356,6 +1374,7 @@ def state():
             "figureImages": figure_images(settings["figure"]),
             "previous": previous,
             "mood": mood, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
+            "obsScene": any(x.kind == "scene" for x in listeners), "obsKinds": sorted({x.kind for x in listeners if x.obs and x.kind in ("2d", "3d")}),
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
         }

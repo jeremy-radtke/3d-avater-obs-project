@@ -76,6 +76,15 @@
         <label class="slider" for="zoom"><span><b>Größe im Avatar-Fenster</b><output id="zoomOut" for="zoom">100 %</output></span>
           <input type="range" id="zoom" min="0.2" max="2" step="0.05" value="1" />
         </label>
+        <fieldset>
+          <legend>Leistung</legend>
+          <div class="segments">
+            <label><input type="radio" name="power" value="low" /><span>Sparsam</span></label>
+            <label><input type="radio" name="power" value="normal" /><span>Normal</span></label>
+            <label><input type="radio" name="power" value="high" /><span>Flüssig</span></label>
+          </div>
+          <p id="powerNote" class="note"></p>
+        </fieldset>
         <p id="message" class="message" role="status"></p>
       </div>
     </section>
@@ -290,12 +299,52 @@
       <ol class="steps">
         <li><b>Avatar-Fenster starten</b>Oben „3D-Avatar öffnen“ oder „2D-Avatar öffnen“, dort „Starten“ und den Zugriff erlauben. Das Fenster bleibt offen, darf aber hinter anderen liegen. Nur nicht minimieren.</li>
         <li><b>Adresse kopieren</b>
-          <span class="row"><button type="button" data-copy="3d.html">Adresse für 3D kopieren</button><button type="button" data-copy="2d.html">Adresse für 2D kopieren</button></span>
+          <span class="row"><button type="button" id="obsCopy">Adresse kopieren</button></span>
           <code id="obsUrl"></code></li>
         <li><b>Browser-Quelle anlegen</b>In OBS unter Quellen auf <b class="in">+</b>, dann „Browser“. Adresse einfügen und Breite und Höhe wie deine Szene einstellen, meistens 1920 und 1080.</li>
         <li><b>In Videocalls nutzen</b>In OBS „Virtuelle Kamera starten“ und in Zoom, Teams oder Discord „OBS Virtual Camera“ auswählen.</li>
       </ol>
       <p id="obsState" class="tip" role="status"></p>
+      <div class="box">
+        <h3>Was OBS zeigt</h3>
+        <div class="segments" role="group" aria-label="Was OBS zeigt">
+          <label><input type="radio" name="show" value="3d" /><span>3D</span></label>
+          <label><input type="radio" name="show" value="2d" /><span>2D</span></label>
+          <label><input type="radio" name="show" value="both" /><span>Beide</span></label>
+          <label><input type="radio" name="show" value="none" /><span>Keinen</span></label>
+        </div>
+        <p class="note">Wechselt live im Stream. Kamera und Mikrofon laufen immer nur einmal, im Avatar-Fenster. Was nicht zu sehen ist, wird gar nicht erst geladen.</p>
+        <fieldset id="frontBox">
+          <legend>Vorne steht</legend>
+          <div class="segments">
+            <label><input type="radio" name="front" value="2d" /><span>2D</span></label>
+            <label><input type="radio" name="front" value="3d" /><span>3D</span></label>
+          </div>
+        </fieldset>
+        <details>
+          <summary>Worauf die Avatare reagieren</summary>
+          <p class="note">Gilt nur in OBS. So kann zum Beispiel nur einer von beiden reden.</p>
+          <div class="group">
+            <b>3D reagiert auf</b>
+            <div class="checks">
+              <label><input type="checkbox" data-react="3d" value="mouth" /> Mund</label>
+              <label><input type="checkbox" data-react="3d" value="head" /> Kopf und Blick</label>
+              <label><input type="checkbox" data-react="3d" value="hands" /> Hände</label>
+              <label><input type="checkbox" data-react="3d" value="moods" /> Stimmungen</label>
+              <label><input type="checkbox" data-react="3d" value="emotes" /> Emotes und Laufen</label>
+            </div>
+          </div>
+          <div class="group">
+            <b>2D reagiert auf</b>
+            <div class="checks">
+              <label><input type="checkbox" data-react="2d" value="mouth" /> Mund</label>
+              <label><input type="checkbox" data-react="2d" value="head" /> Kopf und Blick</label>
+              <label><input type="checkbox" data-react="2d" value="hands" /> Hände</label>
+              <label><input type="checkbox" data-react="2d" value="moods" /> Stimmungen</label>
+            </div>
+          </div>
+        </details>
+      </div>
       <div class="box">
         <div class="head">
           <h3>Platz in der Szene</h3>
@@ -304,9 +353,10 @@
             <label><input type="radio" name="placeKind" value="2d" /><span>2D</span></label>
           </div>
         </div>
-        <p class="note">Zieh den Avatar dahin, wo er im Stream stehen soll. Hände und Arme dürfen über den gestrichelten Rahmen hinaus.</p>
+        <p class="note">Zieh die Avatare dahin, wo sie im Stream stehen sollen. Hände und Arme dürfen über den gestrichelten Rahmen hinaus.</p>
         <div id="scene" class="scene">
-          <div id="sceneBox" class="scene-box" tabindex="0" role="group" aria-label="Avatar verschieben, auch mit den Pfeiltasten"><img id="sceneImg" alt="" draggable="false" /></div>
+          <div class="scene-box" data-kind="3d" tabindex="0" role="group" aria-label="3D-Avatar verschieben, auch mit den Pfeiltasten"><img alt="" draggable="false" /></div>
+          <div class="scene-box" data-kind="2d" tabindex="0" role="group" aria-label="2D-Avatar verschieben, auch mit den Pfeiltasten"><img alt="" draggable="false" /></div>
         </div>
         <div class="row">
           <button type="button" data-place="left">Unten links</button>
@@ -349,7 +399,7 @@
       <details><summary>Kamera oder Mikrofon startet nicht</summary><p>Zugriff im Browser für diese Seite erlauben. Prüfe auch, ob ein anderes Programm die Kamera gerade benutzt.</p></details>
       <details><summary>Der Mund geht bei jedem Geräusch auf oder gar nicht</summary><p>Oben unter „Mund“ die Empfindlichkeit verschieben. Der Balken muss beim Reden über die Markierung gehen und in Ruhe darunter bleiben. Zwischen den Silben schließt der Mund von selbst.</p></details>
       <details><summary>Hände werden schlecht erkannt</summary><p>Setz dich etwas weiter weg, sorg für Licht von vorn und halte die Hände nicht übereinander oder vors Gesicht. Die Tiefe wird nur geschätzt, weil es eine einzelne Kamera ist.</p></details>
-      <details><summary>Es ruckelt</summary><p>Hände ausschalten, andere Programme schließen oder ein kleineres Modell nehmen. <kbd>D</kbd> im Avatar-Fenster zeigt die Bilder pro Sekunde.</p></details>
+      <details><summary>Es ruckelt</summary><p>Oben bei „Leistung“ auf „Sparsam“ stellen, Hände ausschalten, andere Programme schließen oder ein kleineres Modell nehmen. <kbd>D</kbd> im Avatar-Fenster zeigt die Bilder pro Sekunde.</p></details>
       <details><summary>Was passiert mit Kamerabild und Ton?</summary><p>Beides wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates.</p></details>
     </section>
 

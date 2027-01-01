@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.12.0",
+    "notes": [
+      "Eine OBS-Adresse für alles: 2D, 3D, beide oder keiner, live umschaltbar",
+      "Bei zwei Avataren wählst du, wer vorne steht und worauf jeder reagiert",
+      "Neue Leistungsstufen: Sparsam, Normal und Flüssig",
+      "Dafür in OBS einmal die neue Adresse eintragen, die alte geht weiter"
+    ]
+  },
+  {
     "version": "1.11.0",
     "notes": [
       "Neuer Name: Aus „3D-Avatar“ wird „VTuber Engine“",

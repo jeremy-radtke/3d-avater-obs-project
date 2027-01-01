@@ -1,5 +1,6 @@
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import { createMic, openDevice, findDevice } from "./mic.js";
+import { power, createGate, createMeter } from "./power.js";
 
 export const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 export const MODEL_URL =
@@ -41,9 +42,15 @@ const ALPHA = {
 const smooth = {};
 for (const k of Object.keys(ALPHA)) smooth[k] = { v: 0, a: ALPHA[k] };
 
+// Die Werte oben gelten für 30 Auswertungen pro Sekunde. Bei weniger wird pro Schritt mehr übernommen,
+// damit der Avatar im Sparmodus nicht träge wird.
+let step = 1;
+let lastResult = 0;
+const scaled = (a) => 1 - (1 - a) ** step;
+
 function sm(key, target, idle = false) {
   const s = smooth[key];
-  const a = idle ? Math.min(s.a, 0.07) : s.a;
+  const a = scaled(idle ? Math.min(s.a, 0.07) : s.a);
   s.v += (target - s.v) * a;
   return s.v;
 }
@@ -73,7 +80,7 @@ function faceSource({ g, m }) {
   const gazeX = g("eyeLookInLeft") + g("eyeLookOutRight") - g("eyeLookOutLeft") - g("eyeLookInRight");
   const gazeY = g("eyeLookUpLeft") + g("eyeLookUpRight") - g("eyeLookDownLeft") - g("eyeLookDownRight");
 
-  [yaw, pitch, roll, gazeX / 2, gazeY / 2].forEach((v, i) => (raw[i] += (v - raw[i]) * 0.15));
+  [yaw, pitch, roll, gazeX / 2, gazeY / 2].forEach((v, i) => (raw[i] += (v - raw[i]) * scaled(0.15)));
   sm("yaw", clamp(yaw - rest[0], -0.7, 0.7));
   sm("pitch", clamp(pitch - rest[1], -0.5, 0.5));
   sm("roll", clamp(roll - rest[2], -0.6, 0.6));
@@ -115,6 +122,8 @@ function mouthShapes(level, w) {
 const CAM = ["jaw", "mouthFunnel", "mouthPucker"]; // diese Werte liefert auch die Kamera
 
 function handleResults(res, state, video, ts) {
+  step = clamp((ts - lastResult) / 33.3, 0.5, 4);
+  lastResult = ts;
   let blend = null;
   let m = null;
   if (res.faceBlendshapes && res.faceBlendshapes.length > 0) {
@@ -186,6 +195,7 @@ export function createTracker({ video, onUpdate }) {
     running: false,
     camera: false,
     fps: 0,
+    ms: 0,
     landmarker: null,
     lastVideoTime: -1,
     fpsFrames: 0,
@@ -307,6 +317,8 @@ export function createTracker({ video, onUpdate }) {
     if (missing.mic && findDevice(list, "audioinput", state.input.micDevice)) opened.mic = null;
   });
 
+  const faceDue = createGate();
+  const faceMeter = createMeter();
   let blinkAt = performance.now() + 3000;
   let lastFrame = 0;
   let lastTick = 0;
@@ -332,10 +344,14 @@ export function createTracker({ video, onUpdate }) {
       state.fpsTime = ts;
     }
     for (const k of CAM) smooth[k].v = state.cam[k];
-    if (state.camera && state.landmarker && video.readyState >= 2 && video.currentTime !== state.lastVideoTime) {
+    if (state.camera && state.landmarker && video.readyState >= 2 && video.currentTime !== state.lastVideoTime && faceDue(ts, power.face)) {
       state.lastVideoTime = video.currentTime;
       try {
-        handleResults(state.landmarker.detectForVideo(video, ts), state, video, ts);
+        const t0 = performance.now();
+        const found = state.landmarker.detectForVideo(video, ts);
+        state.ms += (performance.now() - t0 - state.ms) * 0.1;
+        faceMeter.hit(ts);
+        handleResults(found, state, video, ts);
       } catch (err) {
         setStatus("Tracking-Fehler: " + (err && err.message ? err.message : String(err)));
       }
@@ -367,6 +383,10 @@ export function createTracker({ video, onUpdate }) {
     },
     get fps() {
       return state.fps;
+    },
+    // Für die Messwerte: wie oft das Gesicht ausgewertet wird und wie lange es dauert
+    get faceInfo() {
+      return state.camera ? `${faceMeter.rate}/s, ${state.ms.toFixed(0)} ms` : "aus";
     },
     get running() {
       return state.running;

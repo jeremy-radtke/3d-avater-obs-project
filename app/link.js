@@ -10,7 +10,8 @@ export const onCommand = (fn) => local.add(fn);
 channel?.addEventListener("message", (e) => deliver(e.data));
 
 // Als Browser-Quelle in OBS: durchsichtig, ohne Bedienelemente und ohne eigene Kamera
-export const OBS = new URLSearchParams(location.search).has("obs");
+const obsMode = new URLSearchParams(location.search).get("obs"); // "part" steckt in obs.html
+export const OBS = obsMode !== null;
 if (OBS) document.documentElement.classList.add("obs");
 
 export async function post(path, data) {
@@ -41,7 +42,7 @@ export function connect(kind, tracker, onState) {
     onState(state);
   }
   // Befehle aus Dashboard, Tasten und Stream Deck kommen über den Server, verbindet sich selbst neu
-  new EventSource("/api/events" + (OBS ? "?obs=1" : "")).onmessage = (e) => deliver(JSON.parse(e.data));
+  new EventSource("/api/events" + (OBS ? `?obs=${obsMode === "part" ? "part" : 1}&kind=${kind}` : "")).onmessage = (e) => deliver(JSON.parse(e.data));
   // Pegelanzeige im Dashboard
   setInterval(() => tracker.micOn && sendCommand({ level: tracker.micDb }), 100);
   async function sync() {
@@ -57,7 +58,7 @@ export function connect(kind, tracker, onState) {
       fps: String(tracker.fps),
     });
     try {
-      const res = await fetch("/api/state" + "?" + (OBS ? `obs=${kind}&w=${innerWidth}&h=${innerHeight}` : q)); // OBS zählt nicht als Avatar-Fenster
+      const res = await fetch("/api/state" + "?" + (obsMode === "part" ? "" : OBS ? `obs=${kind}&w=${innerWidth}&h=${innerHeight}` : q)); // OBS zählt nicht als Avatar-Fenster
       const state = await res.json();
       if (!res.ok) return;
       // Nach einem Update mit den neuen Dateien weitermachen
@@ -80,6 +81,14 @@ export function connect(kind, tracker, onState) {
     changes++;
     apply(await post("/api/settings", values));
   };
+}
+
+// Sagt obs.html, dass der Avatar geladen ist und eingeblendet werden kann
+let told = false;
+export function tellReady(kind) {
+  if (told || parent === window) return;
+  told = true;
+  setTimeout(() => parent.postMessage({ ready: kind }, location.origin), 150);
 }
 
 // Laufen: nr sortiert Anfragen aus, die sich unterwegs überholt haben
