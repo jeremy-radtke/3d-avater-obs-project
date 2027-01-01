@@ -150,7 +150,7 @@ const u32s = (...list) => {
 };
 
 // Animiertes PNG aus fertigen Einzelbildern, das spielen Browser und OBS von selbst ab
-function animatedPng(pngs, seconds, loops, w, h) {
+export function animatedPng(pngs, seconds, loops, w, h) {
   let nr = 0;
   const first = pngParts(pngs[0]);
   const out = [pngs[0].subarray(0, 8), pngChunk("IHDR", first.head), pngChunk("acTL", u32s(pngs.length, loops))];
@@ -180,8 +180,8 @@ const base64 = (bytes) =>
   });
 
 // Grenzen wie in server.py. Was größer ist, bleibt als Standbild.
-const MAX_FRAMES = 300;
-const MAX_FRAME_PIXELS = 300e6;
+export const MAX_FRAMES = 300;
+export const MAX_FRAME_PIXELS = 300e6;
 const MAX_BYTES = 20 * 1024 * 1024;
 
 async function pngOf(chunks, id, cache) {

@@ -6,7 +6,7 @@ import { connect, applyBackground, onCommand, sendCommand, actionFor, run, tellR
 import { createRemote, share, setReact } from "./remote.js";
 import { createMood } from "./mood.js";
 import { createMoodReport } from "./emotion.js";
-import { createWatch, createSleep, createZzz } from "./afk.js";
+import { createWatch, createSleep, createZzz, createSleepImage } from "./afk.js";
 import { createPlace } from "./place.js";
 import { power, setPower, createGate, createMeter } from "./power.js";
 
@@ -48,6 +48,7 @@ let react = { mouth: true, head: true, hands: true, moods: true }; // einschrän
 const wrap = document.querySelector(".avatar-wrap");
 const sleep = createSleep();
 const zzz = createZzz(wrap);
+const sleepImage = createSleepImage(wrap);
 let afk = null;
 let faceMood = "neutral"; // was der Server als erkannt kennt
 
@@ -74,8 +75,10 @@ const tracker = (OBS ? createRemote : createTracker)({
     if (!document.hidden) {
       const v = sleep.values(S);
       render(ts, m, v);
-      figure.update(v, ts, settings, m, sleep.level, sleep.breath);
-      zzz.show(sleep.level);
+      figure.update(v, ts, settings, m, sleep.breath);
+      const seen = sleepImage.show(sleep);
+      $("avatar").style.opacity = $("figure").style.opacity = seen;
+      zzz.show(sleepImage.used ? 0 : sleep.level);
     }
     // Gezeichnete Figuren haben eigene Arme im Bild, dort nur die Hände zeigen
     drawArms(react.hands && !sleep.on ? handTracker.hands : NO_HANDS, ts, dt, !figure.active);
@@ -100,7 +103,7 @@ function render(now, m, S) {
 
   // Kopf neigt/dreht sich, leichter Atem-Versatz in der Ruhepose
   const headTx = yaw * 10 + (idle ? Math.sin(t * 0.8) * 2 : 0);
-  const headTy = pitch * 14 + (idle ? Math.cos(t * 0.6) * 1.5 : 0);
+  const headTy = pitch * 14 + (idle ? Math.cos(t * 0.6) * 1.5 : 0) + sleep.breath * 4;
   const rollDeg = roll * 40;
   const sx = 1 - Math.min(Math.abs(yaw), 0.6) * 0.25;
   headG.setAttribute(
@@ -185,8 +188,17 @@ function maybeDrawDebug(ts) {
 
 // Beim Schlafen ruht die Stimmung, danach kommt sie zurück
 let currentMood = "neutral";
+let byHand = false; // per Taste gewählt statt am Gesicht erkannt
+let faces = null; // Zuordnung der Figur: Miene zu Zustand
+let images = null;
 function showMood() {
-  mood.set(react.moods && !afk ? currentMood : "neutral");
+  let name = react.moods && !afk ? currentMood : "neutral";
+  if (figure.active) {
+    // Am Gesicht erkannt: zeigen, was dieser Miene zugeordnet ist. Ohne eigenes Bild passiert nichts.
+    if (!byHand) name = faces?.[name];
+    if (!images?.["mood_" + name]) name = "neutral";
+  }
+  mood.set(name);
 }
 function setAfk(next) {
   afk = next;
@@ -211,13 +223,17 @@ const change = connect("2d", tracker, (state) => {
   setPower(settings.power, OBS, obsOpen);
   if (OBS) setReact((react = settings.react_2d));
   currentMood = state.mood;
+  byHand = state.moodByHand;
+  faces = state.figureFaces;
+  images = state.figureImages;
+  figure.show(settings.figure, images);
+  sleepImage.set(state.sleep2d);
   faceMood = state.faceMood;
   setAfk(state.afk);
   place.set(settings.place_2d);
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
   document.body.style.setProperty("--zoom", settings.zoom);
-  figure.show(settings.figure, state.figureImages);
   if (OBS) figure.ready.then(() => tellReady("2d"));
   if (OBS) handTracker.enabled = settings.hands && react.hands;
   else if (settings.hands !== handTracker.enabled) {
@@ -245,6 +261,7 @@ window.addEventListener("keydown", (e) => {
 onCommand((c) => {
   if (c.mood) {
     currentMood = c.mood;
+    byHand = !!c.byHand;
     showMood();
   }
   if ("afk" in c) setAfk(c.afk);

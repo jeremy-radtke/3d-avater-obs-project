@@ -192,7 +192,12 @@
           <button type="button" data-mood="skeptical"><kbd data-key="mood:skeptical"></kbd> Skeptisch</button>
           <button type="button" data-mood="shocked"><kbd data-key="mood:shocked"></kbd> Geschockt</button>
         </div>
-        <p class="note">Geht in 3D und 2D. Dieselbe Stimmung nochmal schaltet zurück auf Neutral. Für eigene 2D-Figuren kannst du unter „2D-Figuren“ pro Stimmung ein Bild hinterlegen.</p>
+        <p class="note"><span id="moodNote"></span> Dieselbe Stimmung nochmal schaltet zurück auf Neutral.</p>
+        <div id="askBox" class="ask" hidden>
+          <p id="askText"></p>
+          <div class="row"><button type="button" id="askOpen" class="primary">Zuordnen</button><button type="button" id="askSkip">Überspringen</button></div>
+        </div>
+        <div class="row" id="assignRow"><button type="button" id="assign" class="quiet">Zustände den Mienen zuordnen</button></div>
       </div>
       <div class="box">
         <label class="switch">
@@ -203,8 +208,25 @@
           <label class="slider" for="mood_sense"><span><b>Empfindlichkeit</b><output for="mood_sense"></output></span>
             <input type="range" id="mood_sense" min="0" max="1" step="0.05" />
           </label>
-          <p id="autoCal" class="message bad">Einmal oben bei „Gerade sitzen“ mit entspanntem Gesicht kalibrieren. Erst dann wird Wütend erkannt, und der Rest klappt besser.</p>
           <p id="autoState" class="note" role="status"></p>
+          <details id="guide">
+            <summary>Anleitung: So erkennt er deine Mienen</summary>
+            <ol class="steps">
+              <li><b>Gut sichtbar sein.</b> Licht von vorn, Kamera etwa auf Augenhöhe, Brauen frei. Dicke Brillenränder, Pony oder eine tiefe Mütze stören.</li>
+              <li><b>Kalibrieren.</b> Schau dabei entspannt, so wie beim normalen Zocken. Das ist ab dann dein „Neutral“. Ohne diesen Schritt wird Wütend nicht erkannt.
+                <span class="row"><button type="button" id="guideCalibrate">Kalibrieren</button></span>
+                <span id="guideCal" class="message" role="status"></span></li>
+              <li><b>Mienen üben.</b> Halte jede etwa zwei Sekunden, dazwischen wieder entspannt. Der Balken muss über den Strich.
+                <div id="faces" class="faces">
+                  <div data-face="happy"><b>Fröhlich</b><small>Breit lächeln, Mundwinkel hoch. Den Mund dabei nicht weit aufreißen.</small></div>
+                  <div data-face="angry"><b>Wütend</b><small>Brauen fest runter und zusammen. Nicht dabei grinsen oder die Zähne zeigen.</small></div>
+                  <div data-face="sad"><b>Traurig</b><small>Nur die inneren Enden der Brauen hoch, Unterlippe nach oben schieben, Mund zu.</small></div>
+                  <div data-face="surprised"><b>Überrascht</b><small>Beide Brauen ganz hoch, Augen weit auf, Mund leicht offen.</small></div>
+                </div></li>
+              <li><b>Nachstellen.</b> Löst er beim Reden oder Zocken von allein aus: Empfindlichkeit runter. Kommt kaum etwas an: hoch. Sitzt du anders oder mit anderem Licht, kalibriere neu.</li>
+            </ol>
+            <p class="note">Traurig ist am schwersten zu erkennen. Auf Stimmungstasten kannst du jederzeit ausweichen, sie haben Vorrang.</p>
+          </details>
         </div>
       </div>
       <div class="box">
@@ -213,6 +235,16 @@
         <div class="row">
           <button type="button" id="afk"><kbd data-key="afk"></kbd> <span>Schlafen legen</span></button>
           <span id="afkState" class="note" role="status"></span>
+        </div>
+        <div class="group">
+          <b>Eigenes Schlafbild</b>
+          <p class="note">Zum Beispiel dein Avatar mit Decke. Nimm ein PNG oder WebP, auch animiert. Mehrere PNGs auf einmal werden zu einer Bilderserie, sortiert nach Dateiname. Ohne Bild schließt der Avatar die Augen und bekommt ein „Zzz“.</p>
+          <ul id="sleepList" class="sleep-list"></ul>
+          <label class="slider" for="sleepRate"><span><b>Tempo für neue Serien</b><output for="sleepRate">6 Bilder pro Sekunde</output></span>
+            <input type="range" id="sleepRate" min="1" max="24" step="1" value="6" />
+          </label>
+          <input type="file" id="sleepFile" accept="image/png,image/webp" multiple hidden />
+          <p id="sleepMessage" class="message" role="status"></p>
         </div>
         <label class="switch">
           <input type="checkbox" id="afk_auto" role="switch" />
@@ -426,6 +458,7 @@
       <details><summary>Das Fenster fehlt in OBS oder ist schwarz</summary><p data-os="mac">Systemeinstellungen, „Datenschutz &amp; Sicherheit“, „Bildschirmaufnahme“: OBS erlauben und OBS neu starten.</p><p data-os="win">In den Eigenschaften der Fensteraufnahme eine andere Aufnahmemethode wählen.</p></details>
       <details><summary>Kamera oder Mikrofon startet nicht</summary><p>Zugriff im Browser für diese Seite erlauben. Prüfe auch, ob ein anderes Programm die Kamera gerade benutzt.</p></details>
       <details><summary>Der Mund geht bei jedem Geräusch auf oder gar nicht</summary><p>Oben unter „Mund“ die Empfindlichkeit verschieben. Der Balken muss beim Reden über die Markierung gehen und in Ruhe darunter bleiben. Zwischen den Silben schließt der Mund von selbst.</p></details>
+      <details><summary>Meine Miene wird nicht oder falsch erkannt</summary><p>Oben unter „Stimmungen und Tasten“ bei „Stimmung am Gesicht erkennen“ gibt es eine Anleitung mit Live-Balken. Meistens hilft neu kalibrieren mit entspanntem Gesicht. Zeigt die Figur das falsche Bild, ordne ihre Zustände dort neu zu.</p></details>
       <details><summary>Hände werden schlecht erkannt</summary><p>Setz dich etwas weiter weg, sorg für Licht von vorn und halte die Hände nicht übereinander oder vors Gesicht. Die Tiefe wird nur geschätzt, weil es eine einzelne Kamera ist.</p></details>
       <details><summary>Es ruckelt</summary><p>Oben bei „Leistung“ auf „Sparsam“ stellen, Hände ausschalten, andere Programme schließen oder ein kleineres Modell nehmen. <kbd>D</kbd> im Avatar-Fenster zeigt die Bilder pro Sekunde.</p></details>
       <details><summary>Was passiert mit Kamerabild und Ton?</summary><p>Beides wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates.</p></details>
@@ -478,12 +511,23 @@
     </form>
   </dialog>
 
+  <dialog id="faceDialog" aria-labelledby="faceTitle">
+    <form id="faceForm">
+      <h2 id="faceTitle"></h2>
+      <p class="note">Welches Bild soll kommen, wenn die Kamera diese Miene erkennt? Die Tasten bleiben, wie sie sind.</p>
+      <div id="faceRows" class="face-rows"></div>
+      <p id="faceError" class="message bad" role="alert"></p>
+      <div class="row"><button type="submit" class="primary">Speichern</button><button type="button" id="faceSkip">Überspringen</button></div>
+      <p class="note">Überspringen heißt: Diese Figur reagiert nicht auf deine Miene, ihre Zustände gehen nur per Taste. Du kannst das jederzeit ändern.</p>
+    </form>
+  </dialog>
+
   <dialog id="moodDialog" aria-labelledby="moodTitle">
     <h2 id="moodTitle">Bilder für Stimmungen</h2>
-    <p id="moodHint" class="message"></p>
-    <p class="note">Passt ein Bild nicht zur Stimmung, verschieb es. Ist der Platz belegt, tauschen die beiden. Ganz unten ist Platz für ein AFK-Bild, sonst nimmt der Avatar „Augen zu“. Neue Bilder als PNG oder WebP, so groß wie das normale.</p>
+    <p class="note">Passt ein Bild nicht zur Stimmung, verschieb es. Ist der Platz belegt, tauschen die beiden. Das Schlafbild für AFK steht ganz unten. Neue Bilder als PNG oder WebP, so groß wie das normale.</p>
     <p id="moodError" class="message bad" role="alert"></p>
     <ul id="moodList" class="mood-list"></ul>
+    <label class="pick" id="moodAdd">Zustand hinzufügen <select id="moodAddSelect"></select></label>
     <input type="file" id="moodFile" accept="image/png,image/webp" hidden />
     <div class="row"><button id="moodClose" class="primary" type="button">Fertig</button></div>
   </dialog>

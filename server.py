@@ -29,8 +29,10 @@ APP = ROOT / "app"
 DATA = ROOT / "data"  # eigene Modelle und Einstellungen, bleibt bei Updates erhalten
 USER_MODELS = DATA / "models"
 FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
+SLEEP = DATA / "afk"  # Schlafbilder für 3D-Modelle und den Comic-Kopf, bei eigenen Figuren liegt es im Figurordner
 THUMBS = DATA / "thumbs"  # Vorschaubilder, die im Browser aus den Modellen gerendert wurden
 MOODS = ("neutral", "happy", "angry", "sad", "relaxed", "surprised", "tired", "wink", "skeptical", "shocked")
+FACE_MOODS = ("happy", "angry", "sad", "surprised")  # erkennt app/emotion.js am Gesicht
 EMOTES = ("wave", "cheer", "dance", "bow", "jump")
 ACTIONS = [f"mood:{m}" for m in MOODS] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
 REACT = ("mouth", "head", "hands", "moods", "emotes")  # worauf ein Avatar in OBS reagiert
@@ -39,7 +41,7 @@ KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
 DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
                 **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9", "afk": "8"}
 # Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
-OWN = ("keys", "global_keys", "modifier", "calibration", "neutral_face", "cam_device", "mic_device", "power")
+OWN = ("afk_over", "keys", "global_keys", "modifier", "calibration", "neutral_face", "cam_device", "mic_device", "power")
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
 SLOTS = ("normal", "mouth", "blink", "both", "rig", "afk",  # rig: bewegte Ebenen aus PNGTuber Plus
          *(f"mood_{m}{end}" for m in MOODS[1:] for end in ("", "_mouth", "_blink", "_both")))
@@ -84,6 +86,8 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "power": "normal",
             # AFK: von selbst nach so vielen Sekunden ohne Gesicht und Stimme
             "afk_auto": False, "afk_after": 30.0,
+            # Avatare, bei denen das Schlafbild über dem Avatar liegt statt ihn zu ersetzen
+            "afk_over": [],
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
             "calibration": [0.0, 0.0, 0.0, 0.0, 0.0],
             # Stimmung am Gesicht erkennen, und die Ruhemiene dazu (Reihenfolge wie in app/emotion.js)
@@ -171,6 +175,8 @@ def clean_settings(s):
     cal = s.get("calibration")
     if isinstance(cal, list) and len(cal) == 5 and all(isinstance(x, (int, float)) and abs(x) <= 1.5 for x in cal):
         out["calibration"] = [round(float(x), 4) for x in cal]
+    if isinstance(s.get("afk_over"), list):
+        out["afk_over"] = [i for i in s["afk_over"] if isinstance(i, str) and len(i) < 250][:200]
     face = s.get("neutral_face")
     if isinstance(face, list) and len(face) == 11 and all(isinstance(x, (int, float)) and 0 <= x <= 1 for x in face):
         out["neutral_face"] = [round(float(x), 3) for x in face]
@@ -267,7 +273,11 @@ def set_face_mood(name):
     before = shown_mood()
     face_mood = name
     if shown_mood() != before:
-        broadcast({"mood": shown_mood()})
+        show_mood()
+
+
+def show_mood():
+    broadcast({"mood": shown_mood(), "byHand": mood != "neutral"})
 
 
 def set_afk(kind):
@@ -288,7 +298,7 @@ def run_action(action):
     if kind == "mood":
         # Dieselbe Stimmung nochmal schaltet zurück auf neutral
         mood = "neutral" if mood == name else name
-        broadcast({"mood": shown_mood()})
+        show_mood()
     elif kind == "emote":
         broadcast({"emote": name})
     elif kind == "afk":
@@ -475,6 +485,17 @@ def read_glb(path):
     return doc, 20 + size + 8
 
 
+def vrm_moods(has):
+    """Stimmungen, bei denen sich im Gesicht des Modells wirklich etwas tut. Leere Ausdrücke zählen nicht."""
+    sides = {"blinkleft", "blinkright"} <= has or {"blink_l", "blink_r"} <= has
+    can = {
+        "happy": has & {"happy", "joy"}, "angry": "angry" in has, "sad": has & {"sad", "sorrow"},
+        "relaxed": has & {"relaxed", "fun"}, "surprised": "surprised" in has, "tired": sides or "blink" in has,
+        "wink": sides, "skeptical": sides or "angry" in has, "shocked": "surprised" in has,
+    }
+    return ["neutral", *(m for m in MOODS if can.get(m))]
+
+
 def vrm_info(path):
     doc, _ = read_glb(path)
     ext = doc.get("extensions", {})
@@ -482,6 +503,8 @@ def vrm_info(path):
         v = ext["VRMC_vrm"]
         meta = v.get("meta", {})
         names = set(v.get("expressions", {}).get("preset", {}))
+        groups = [(n, sum(len(e.get(b) or []) for b in ("morphTargetBinds", "materialColorBinds", "textureTransformBinds")))
+                  for part in ("preset", "custom") for n, e in (v.get("expressions", {}).get(part) or {}).items()]
         bones = set(v.get("humanoid", {}).get("humanBones", {}))
         commercial = meta.get("commercialUsage", "personalNonProfit")
         info = {
@@ -499,6 +522,9 @@ def vrm_info(path):
         v = ext["VRM"]
         meta = v.get("meta", {})
         names = {g.get("presetName") for g in v.get("blendShapeMaster", {}).get("blendShapeGroups", [])}
+        groups = [(g.get("name") if g.get("presetName") in (None, "", "unknown") else g["presetName"],
+                   len(g.get("binds") or []) + len(g.get("materialValues") or []))
+                  for g in v.get("blendShapeMaster", {}).get("blendShapeGroups", [])]
         bones = {b.get("bone") for b in v.get("humanoid", {}).get("humanBones", [])}
         tex = meta.get("texture")
         textures = doc.get("textures", [])
@@ -515,6 +541,7 @@ def vrm_info(path):
         }
     else:
         raise UserError("Das ist ein 3D-Modell, aber kein VRM-Avatar.")
+    info["moods"] = vrm_moods({str(n).lower() for n, binds in groups if binds})
     info["mouth"] = "aa" in names or "a" in names
     info["fingers"] = {"leftIndexProximal", "rightIndexProximal"} <= bones
     return info
@@ -606,6 +633,47 @@ def write_state_names(path, names):
     os.replace(tmp, path / "namen.json")
 
 
+def name_fits(mood_name, name):
+    return bool(set(re.findall(r"[^\W\d_]+", name.lower())) & set(MOOD_WORDS[mood_name].split()))
+
+
+def figure_faces(path):
+    """Welcher Zustand zu welcher erkannten Miene gehört, und ob man das noch selbst klären sollte."""
+    there = [m for m in MOODS[1:] if (path / f"mood_{m}").is_file()]
+    try:
+        saved = json.loads((path / "mienen.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = None
+    if isinstance(saved, dict):
+        return {m: saved.get(m) if saved.get(m) in there else None for m in FACE_MOODS}, False
+    names = state_names(path)
+    # Namen wie „state2“ sagen nichts, und ältere Importe haben gar keine
+    unclear = any(m in names and not name_fits(m, names[m]) for m in there) or not (path / "namen.json").is_file()
+    return {m: m if m in there else None for m in FACE_MOODS}, bool(there) and unclear
+
+
+def write_faces(path, faces):
+    tmp = path / "mienen.json.tmp"
+    tmp.write_text(json.dumps({m: faces.get(m) for m in FACE_MOODS}), encoding="utf-8")
+    os.replace(tmp, path / "mienen.json")
+
+
+def sleep_path(avatar_id):
+    """Wo das Schlafbild eines Avatars liegt. None, wenn es den Avatar nicht gibt."""
+    if figure_dir(avatar_id):
+        return figure_dir(avatar_id) / "afk"
+    if avatar_id == DEFAULTS["figure"] or model_path(avatar_id):
+        return SLEEP / quote(avatar_id, safe="")
+    return None
+
+
+def sleep_image(avatar_id):
+    path = sleep_path(avatar_id)
+    if not path or not path.is_file():
+        return None
+    return {"url": f"/api/afk-image?id={quote(avatar_id, safe='')}&v={path.stat().st_mtime_ns}{loop_mark(path)}", "over": avatar_id in settings["afk_over"]}
+
+
 def clear_swap(path):
     for name in ("tausch", "tausch-paar", "tausch.tmp", "namen.json.tmp"):
         (path / name).unlink(missing_ok=True)
@@ -621,6 +689,7 @@ def swap_states(path, a, b):
     pairs = [p for p in pairs if (path / p[0]).is_file()]
     names = state_names(path)
     names.update({a: names.get(b), b: names.get(a)})
+    faces = figure_faces(path)[0]
     done = []
 
     def move(old, new):
@@ -639,6 +708,9 @@ def swap_states(path, a, b):
                 move(temp, new)
                 os.utime(path / new)  # neue Adresse, sonst zeigt der Browser das alte Bild
             write_state_names(path, names)
+            if (path / "mienen.json").is_file():
+                other = {a: b, b: a}
+                write_faces(path, {m: other.get(s, s) for m, s in faces.items()})
         except OSError:
             for old, new in reversed(done):
                 os.replace(path / new, path / old)
@@ -794,7 +866,12 @@ def figure_images(figure_id):
 def list_figures():
     dirs = sorted(FIGURES.iterdir()) if FIGURES.is_dir() else []
     ids = [f"user/{d.name}" for d in dirs if figure_dir(f"user/{d.name}")]
-    return [{"id": i, "title": i.split("/", 1)[1], "images": figure_images(i), "names": state_names(FIGURES / i.split("/", 1)[1])} for i in ids]
+    out = []
+    for i in ids:
+        path = FIGURES / i.split("/", 1)[1]
+        faces, ask = figure_faces(path)
+        out.append({"id": i, "title": path.name, "images": figure_images(i), "names": state_names(path), "faces": faces, "ask": ask})
+    return out
 
 
 # ---------- Updates ----------
@@ -1036,6 +1113,13 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_bytes(body, "application/json" if slot == "rig" else image_type(body[:12]) or "application/octet-stream")
             else:
                 self.reply({"error": "Kein Bild."}, 404)
+        elif url.path == "/api/afk-image":
+            path = sleep_path(query.get("id", ""))
+            if path and path.is_file():
+                body = path.read_bytes()
+                self.send_bytes(body, image_type(body[:12]) or "application/octet-stream")
+            else:
+                self.reply({"error": "Kein Bild."}, 404)
         elif url.path == "/api/update":
             self.reply(check_update())
         elif url.path.startswith("/api/"):
@@ -1117,6 +1201,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/models": lambda: self.upload(parse_qs(url.query).get("name", ["modell.vrm"])[0]),
             "/api/model-thumb": self.save_thumb,
             "/api/figures": self.upload_figure,
+            "/api/afk-image": lambda: self.upload_sleep(parse_qs(url.query).get("id", [""])[0]),
             "/api/figures/import": self.import_veadomini,
             "/api/figures/states": self.post_states,
             "/api/update": self.post_update,
@@ -1138,7 +1223,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_DELETE(self):
         url = urlsplit(self.path)
         target = parse_qs(url.query).get("id", [""])[0]
-        action = {"/api/figures": self.delete_figure, "/api/profiles": self.delete_profile}.get(url.path, self.delete_model)
+        action = {"/api/figures": self.delete_figure, "/api/profiles": self.delete_profile, "/api/afk-image": self.delete_sleep}.get(url.path, self.delete_model)
         slot = parse_qs(url.query).get("slot", [None])[0]
         if slot is not None and url.path == "/api/figures":
             return self.handle_write(lambda: self.delete_figure_image(target, slot))
@@ -1328,7 +1413,41 @@ class Handler(SimpleHTTPRequestHandler):
                     raise UserError("Das normale Bild fehlt.")
                 path = self.new_figure(query.get("name", "Figur"))
             (path / slot).write_bytes(body)
+            # Selbst auf eine Stimmung gelegt: Da ist nichts unklar
+            if "id" in query and not (path / "namen.json").is_file():
+                write_state_names(path, {})
+        broadcast({"sync": True})
         return {"id": f"user/{path.name}"}
+
+    def upload_sleep(self, avatar_id):
+        self.close_connection = True
+        path = sleep_path(avatar_id)
+        size = int(self.headers.get("Content-Length") or 0)
+        if not path:
+            raise UserError("Diesen Avatar gibt es nicht mehr.")
+        if not 0 < size <= MAX_IMAGE:
+            raise UserError("Die Datei ist leer oder größer als 20 MB.")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise UserError("Übertragung abgebrochen.")
+        if not image_type(body[:12]):
+            raise UserError("Bitte PNG oder WebP mit durchsichtigem Hintergrund nehmen.")
+        check_animation(body)
+        with lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name("afk.tmp")
+            tmp.write_bytes(body)
+            os.replace(tmp, path)
+        broadcast({"sync": True})
+        log("Schlafbild gespeichert")
+
+    def delete_sleep(self, avatar_id):
+        path = sleep_path(avatar_id)
+        if not path or not path.is_file():
+            raise UserError("Dieses Bild gibt es nicht mehr.")
+        path.unlink()
+        broadcast({"sync": True})
+        log("Schlafbild entfernt")
 
     def new_figure(self, name):
         base = Path(safe_name(name)).stem
@@ -1369,18 +1488,22 @@ class Handler(SimpleHTTPRequestHandler):
                     target = slot if m == "neutral" else f"mood_{m}" + ("" if slot == "normal" else f"_{slot}")
                     (path / target).write_bytes(image)
             write_state_names(path, {m: name[:MAX_STATE_NAME] for m, (name, _images) in moods.items()})
-        # Sagt ein Name nichts über die Stimmung, soll man die Zustände selbst zuordnen
-        guessed = any(m != "neutral" and not set(re.findall(r"[^\W\d_]+", name.lower())) & set(MOOD_WORDS[m].split())
-                      for m, (name, _images) in moods.items())
-        return {"id": f"user/{path.name}", "moods": {m: name for m, (name, _images) in moods.items()}, "guessed": guessed}
+        return {"id": f"user/{path.name}", "moods": {m: name for m, (name, _images) in moods.items()}}
 
     def post_states(self):
-        """{id, from, to} tauscht zwei Zustände, {id, mood, name} benennt einen um."""
+        """{id, from, to} tauscht zwei Zustände, {id, mood, name} benennt einen um, {id, faces} ordnet Mienen zu."""
         data = self.body_json()
         with lock:
             path = figure_dir(str(data.get("id")))
             if not path or (path / "rig").is_file():
                 raise UserError("Diese Figur hat keine Zustände.")
+            if "faces" in data:
+                faces = data["faces"]
+                if not isinstance(faces, dict) or set(faces) != set(FACE_MOODS) or any(s is not None and s not in MOODS[1:] for s in faces.values()):
+                    raise UserError("Ungültige Anfrage.")
+                write_faces(path, faces)
+                broadcast({"sync": True})
+                return
             if "name" in data:
                 m, name = data.get("mood"), data["name"]
                 if m not in MOODS or not isinstance(name, str):
@@ -1421,6 +1544,7 @@ class Handler(SimpleHTTPRequestHandler):
         path = model_path(model_id)
         if not path or not model_id.startswith("user/"):
             raise UserError("Nur eigene Modelle lassen sich entfernen.")
+        sleep_path(model_id).unlink(missing_ok=True)
         path.unlink()
         (THUMBS / thumb_name(model_id)).unlink(missing_ok=True)  # Vorschaubild mit weg
         if settings["model"] == model_id:
@@ -1477,6 +1601,8 @@ def state():
             # Kennung bleibt, daran erkennen sich auch ältere Versionen
             "app": "3d-avatar", "version": version(), "asApp": as_app, "settings": dict(settings), "modelUrl": url,
             "figureImages": figure_images(settings["figure"]),
+            "figureFaces": figure_faces(figure_dir(settings["figure"]))[0] if figure_dir(settings["figure"]) else None,
+            "sleep3d": sleep_image(settings["model"]), "sleep2d": sleep_image(settings["figure"]),
             "previous": previous,
             "mood": shown_mood(), "moodByHand": mood != "neutral", "faceMood": face_mood, "afk": afk, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
             "obsScene": any(x.kind == "scene" for x in listeners), "obsKinds": sorted({x.kind for x in listeners if x.obs and x.kind in ("2d", "3d")}),

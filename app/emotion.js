@@ -2,7 +2,7 @@
 // Nutzt nur die Gesichtswerte, die für den Avatar sowieso berechnet werden.
 // Gewichte an 888 echten Fotos abgestimmt. „Nase rümpfen“ liefert das Modell nie, „Mundwinkel runter“ kaum,
 // deshalb hängt viel an den Brauen, und die sitzen bei jedem anders. Darum wird die Ruhemiene abgezogen.
-import { post } from "./link.js";
+import { post, sendCommand } from "./link.js";
 
 const FEATURES = {
   smile: ["mouthSmileLeft", "mouthSmileRight"],
@@ -27,6 +27,7 @@ const WEIGHTS = {
   surprised: { inner: 1.1, outer: 0.8, wide: 1.4, blink: -0.6, squint: -0.6, smile: -0.85, down: -0.65 },
 };
 
+export const needed = (sensitivity) => 0.75 - 0.5 * sensitivity;
 const HOLD = 0.5; // so lange muss eine Miene stehen, bevor die Stimmung wechselt
 const RELEASE = 0.7; // und so lange weg sein
 const MARGIN = 0.1; // eine andere Stimmung muss klar stärker sein, sonst springt es hin und her
@@ -72,7 +73,7 @@ export function createEmotion() {
       // Ohne gemessene Ruhemiene wäre das geraten: Viele schauen ganz normal schon mit tiefen Brauen
       if (!neutral?.length) s.angry = 0;
 
-      const on = 0.75 - 0.5 * sensitivity;
+      const on = needed(sensitivity);
       const [best, score] = Object.entries(s).sort((a, b) => b[1] - a[1])[0];
       const stays = api.name !== "neutral" && s[api.name] > on * 0.6;
       const want = score > on && (!stays || score > s[api.name] + MARGIN) ? best : stays ? api.name : "neutral";
@@ -90,7 +91,14 @@ export function createEmotion() {
 export function createMoodReport(tracker) {
   let sent = "neutral";
   let at = 0;
+  let told = 0;
   return (ts, settings, known) => {
+    // Für die Balken in der Anleitung im Dashboard
+    if (settings.auto_mood && tracker.camera && ts - told > 120) {
+      told = ts;
+      const { name, scores } = tracker.emotion;
+      sendCommand({ faces: { name, scores, need: needed(settings.mood_sense), seen: tracker.faceSeen } });
+    }
     const want = settings.auto_mood && tracker.running ? tracker.emotion.name : "neutral";
     // Nach einem Neustart des Servers weiß der nichts mehr davon
     const lost = known === "neutral" && want !== "neutral" && ts - at > 2000;
