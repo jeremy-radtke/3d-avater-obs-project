@@ -3,6 +3,7 @@ import { createRig, parseSave } from "./rig2d.js";
 import { readVeado, isVeado, animatedPng, MAX_FRAMES, MAX_FRAME_PIXELS } from "./veado.js";
 import { createMic, findDevice } from "./mic.js";
 import { itemUrl } from "./items2d.js";
+import { createArms, LOOKS, DEFAULT_LOOK } from "./arms2d.js";
 
 const $ = (id) => document.getElementById(id);
 let models = [];
@@ -83,6 +84,7 @@ function show(state) {
   showMuted(state.muted);
   showSleep(state);
   showItems();
+  showLooks();
   showKeys(state.hotkeys);
   // Schon vor Version 1.12 angelegte Quellen zeigen fest 2D oder 3D
   const oldSource = state.obs > 0 && !state.obsScene;
@@ -1300,6 +1302,7 @@ async function loadFigures() {
     renderFigures();
     renderPreview();
     renderMoods();
+    showLooks();
   } catch (err) {
     say("figureMessage", "2D-Figuren lassen sich nicht laden: " + err.message, true);
   }
@@ -1710,6 +1713,85 @@ function drawPlace() {
     ? `Deine OBS-Quelle ist ${w} x ${h} groß.${Math.abs(ratio - 16 / 9) > 0.05 ? " Stell sie auf die Größe deiner Szene, dann hat der Avatar überall Platz." : ""}`
     : "Sobald die Quelle in OBS läuft, hat diese Fläche die gleiche Form.";
 }
+// ---------- Hände in 2D ----------
+
+// Echte offene Hand als Muster: x, y, Tiefe der 21 Punkte
+const SAMPLE = [[0.12, 0.44, 0], [-0.1, 0.39, 0.06], [-0.25, 0.24, 0.11], [-0.35, 0.09, 0.14], [-0.45, -0.01, 0.19], [-0.13, 0.03, 0.14], [-0.19, -0.2, 0.2], [-0.22, -0.35, 0.24], [-0.24, -0.47, 0.26], [0, 0, 0.14], [-0.02, -0.26, 0.2], [-0.03, -0.43, 0.23], [-0.04, -0.56, 0.26], [0.12, 0.01, 0.15], [0.14, -0.23, 0.21], [0.15, -0.39, 0.25], [0.16, -0.51, 0.28], [0.22, 0.05, 0.15], [0.27, -0.14, 0.2], [0.3, -0.25, 0.24], [0.33, -0.35, 0.26]];
+const lookNow = () => settings.hand_looks[settings.figure] || DEFAULT_LOOK;
+const setLook = (values) => change({ hand_looks: { ...settings.hand_looks, [settings.figure]: { ...lookNow(), ...values } } });
+const lookDraw = {};
+$("looks").replaceChildren(...LOOKS.map(([style, name]) => {
+  const label = document.createElement("label");
+  const input = Object.assign(document.createElement("input"), { type: "radio", name: "look", value: style });
+  // Helle Farbe für den Handschuh, solange noch Hautfarbe eingestellt ist
+  input.onchange = () => setLook({ style, ...(style === "glove" && lookNow().color === DEFAULT_LOOK.color ? { color: "#ffffff" } : {}) });
+  const box = document.createElement("span");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "50 30 220 240");
+  svg.setAttribute("aria-hidden", "true");
+  box.append(svg, name);
+  label.append(input, box);
+  lookDraw[style] = createArms(svg);
+  return label;
+}));
+let looksKey = "";
+function showLooks() {
+  if (!settings) return;
+  const f = figureNow();
+  const look = lookNow();
+  if (document.activeElement !== $("lookColor")) $("lookColor").value = look.color;
+  const key = JSON.stringify([f?.id, look, settings.hands]);
+  if (key === looksKey) return;
+  looksKey = key;
+  document.querySelector(`[name=look][value="${look.style}"]`).checked = true;
+  $("lookNote").textContent = `So sehen die Hände bei „${f?.title || "deiner Figur"}“ aus. Jede Figur merkt sich ihre eigenen.${settings.hands ? "" : " Gerade sind Hände ganz oben ausgeschaltet."}`;
+  const right = { t: 0, flat: SAMPLE.map(([x, y]) => ({ x: x * 1.25, y: y * 1.25 })), pts: SAMPLE.map(([, , z]) => ({ z })) };
+  for (const [style, draw] of Object.entries(lookDraw)) for (let i = 0; i < 2; i++) draw({ left: null, right }, 0, 10, false, { style, color: look.color });
+  showSwatches(f);
+}
+// Häufigste Farben der Figur als Vorschlag, ohne Umriss und fast gleiche Töne
+let swatchesFor = null;
+async function showSwatches(f) {
+  const src = f?.images.normal;
+  if (src === swatchesFor) return;
+  swatchesFor = src;
+  const colors = [DEFAULT_LOOK.color, "#ffffff"];
+  try {
+    const img = Object.assign(new Image(), { src });
+    await img.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: 64, height: 64 });
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, 64, 64);
+    const { data } = ctx.getImageData(0, 0, 64, 64);
+    const count = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 250 || Math.max(data[i], data[i + 1], data[i + 2]) < 60) continue;
+      const k = [0, 1, 2].map((c) => data[i + c] >> 4).join();
+      const e = count.get(k) || [0, 0, 0, 0];
+      [1, data[i], data[i + 1], data[i + 2]].forEach((v, n) => (e[n] += v));
+      count.set(k, e);
+    }
+    const picked = [];
+    for (const [n, ...sum] of [...count.values()].sort((a, b) => b[0] - a[0])) {
+      const c = sum.map((v) => Math.round(v / n));
+      if (picked.some((p) => Math.hypot(...p.map((v, i) => v - c[i])) < 48)) continue;
+      picked.push(c);
+      if (picked.length === 5) break;
+    }
+    colors.unshift(...picked.map((c) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("")));
+  } catch {
+    // dann nur die festen Farben
+  }
+  if (src !== swatchesFor) return;
+  $("lookSwatches").replaceChildren(...[...new Set(colors)].map((c) => {
+    const b = button("", `Farbe ${c}`, () => setLook({ color: c }));
+    b.className = "swatch";
+    b.style.background = c;
+    return b;
+  }));
+}
+$("lookColor").onchange = (e) => setLook({ color: e.target.value });
+
 // ---------- Gegenstände ----------
 
 let shelf = []; // mitgelieferte und hochgeladene Dateien

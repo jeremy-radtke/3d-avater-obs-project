@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.17.0",
+    "notes": [
+      "Neue Hände für 2D: Pfote, Pfote mit Krallen und Handschuh, dazu die Comic-Hand in jeder Farbe",
+      "Jede Figur merkt sich ihre eigenen Hände, Farben schlägt das Dashboard aus dem Bild vor"
+    ]
+  },
+  {
     "version": "1.16.0",
     "notes": [
       "Gegenstände: Hut, Brille, Tasse oder eigene Bilder und GLB-Dateien am Avatar, per Taste ein und aus",

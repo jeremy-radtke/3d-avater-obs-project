@@ -94,6 +94,8 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "afk_over": [],
             # Gegenstände, jeder gehört zu einem Avatar. n ist die Nummer für Taste und Stream Deck.
             "items": [],
+            # Aussehen der 2D-Hände pro Figur: {"style", "color"}
+            "hand_looks": {},
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
             "calibration": [0.0, 0.0, 0.0, 0.0, 0.0],
             # Stimmung am Gesicht erkennen, und die Ruhemiene dazu (Reihenfolge wie in app/emotion.js)
@@ -185,6 +187,12 @@ def clean_settings(s):
     if isinstance(s.get("afk_over"), list):
         out["afk_over"] = [i for i in s["afk_over"] if isinstance(i, str) and len(i) < 250][:200]
     out["items"] = clean_items(s.get("items"))
+    looks = s.get("hand_looks")
+    out["hand_looks"] = {
+        k: {"style": v["style"], "color": v["color"].lower()} for k, v in list(looks.items())[:200]
+        if isinstance(k, str) and len(k) < 250 and isinstance(v, dict) and v.get("style") in ("comic", "paw", "claws", "glove")
+        and isinstance(v.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v["color"])
+    } if isinstance(looks, dict) else {}
     face = s.get("neutral_face")
     if isinstance(face, list) and len(face) == 11 and all(isinstance(x, (int, float)) and 0 <= x <= 1 for x in face):
         out["neutral_face"] = [round(float(x), 3) for x in face]
@@ -1441,8 +1449,8 @@ class Handler(SimpleHTTPRequestHandler):
             missing.append("die 2D-Figur")
         if any(isinstance(i, dict) and not item_path(str(i.get("file"))) for i in profile.get("items") or []):
             missing.append("ein Gegenstand")
-        # Ältere Profile kennen noch keine Gegenstände, dann bleiben die jetzigen
-        write_settings({k: v for k, v in {**DEFAULTS, "items": settings["items"], **profile}.items() if k not in OWN})
+        # Ältere Profile kennen noch keine Gegenstände und Hände, dann bleiben die jetzigen
+        write_settings({k: v for k, v in {**DEFAULTS, "items": settings["items"], "hand_looks": settings["hand_looks"], **profile}.items() if k not in OWN})
         broadcast({"sync": True})
         log(f"Profil geladen: {name}")
         return {**state(), "missing": missing}
