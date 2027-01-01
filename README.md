@@ -34,7 +34,7 @@ Für Stream Deck und Ähnliches: `http://127.0.0.1:8420/do/mood/happy`, `/do/emo
 
 ## Update veröffentlichen
 
-1. Änderungen machen und die Zahl in `VERSION` erhöhen, zum Beispiel `1.0.0` auf `1.1.0`.
+1. Änderungen machen und die Zahl in `VERSION` erhöhen, zum Beispiel `1.0.0` auf `1.1.0`. Oben in `app/neu.json` die Neuerungen dazu eintragen, sonst bricht der Build ab.
 2. Auf `main` committen und pushen.
 
 GitHub baut daraus automatisch Mac-App und EXE, testet beide und legt sie unter „Releases“ ab. Installierte Versionen zeigen das Update im Dashboard an, GitHub braucht dafür manchmal ein paar Minuten. Ohne neue Zahl in `VERSION` gibt es keinen Hinweis. Eigene Modelle und Einstellungen liegen in `data/` und bleiben erhalten. Die vorige Version liegt danach in `data/backup`. Der Ordner ist `~/Library/Application Support/3D-Avatar` auf dem Mac und `%LOCALAPPDATA%\3D-Avatar` unter Windows.

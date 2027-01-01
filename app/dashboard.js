@@ -23,6 +23,7 @@ let calResult = null; // Ergebnis vom Einpegeln, bleibt stehen, bis man etwas an
 let busy = 0; // laufende Änderungen, solange überschreibt die Abfrage nichts
 let wasOffline = false;
 let loadedVersion = null;
+let neuChecked = false; // "Neu in Version X" nur einmal pro Start prüfen
 let stopped = false;
 
 async function request(path, options) {
@@ -43,6 +44,11 @@ function show(state) {
   // Nach einem Update läuft noch die alte Seite, also einmal neu laden
   if (loadedVersion && loadedVersion !== state.version) return location.reload();
   loadedVersion = state.version;
+  // Direkt nach einem Update antwortet kurz noch das alte Programm, das kennt „previous“ nicht
+  if (!neuChecked && "previous" in state) {
+    neuChecked = true;
+    maybeShowNeu(state.version, state.previous);
+  }
 
   const changed = !settings || settings.model !== state.settings.model;
   const figureChanged = !settings || settings.figure !== state.settings.figure;
@@ -1156,13 +1162,83 @@ addEventListener("drop", (e) => {
 
 // ---------- Update ----------
 
-async function checkUpdate() {
+// Versionen als Zahlen vergleichen, nie als Text (sonst wäre 1.10 kleiner als 1.9)
+const verTuple = (v) => String(v).split(".").map((x) => parseInt(x, 10) || 0);
+const verAbove = (a, b) => {
+  const A = verTuple(a), B = verTuple(b);
+  for (let i = 0; i < Math.max(A.length, B.length); i++) {
+    if ((A[i] || 0) !== (B[i] || 0)) return (A[i] || 0) > (B[i] || 0);
+  }
+  return false;
+};
+
+// Patch Notes rendern: Text aus dem Netz nur als textContent, nie als HTML
+function renderNotes(container, entries) {
+  container.replaceChildren();
+  for (const e of (Array.isArray(entries) ? entries : []).slice(0, 60)) {
+    if (!e || typeof e.version !== "string" || !Array.isArray(e.notes)) continue;
+    const h = document.createElement("h3");
+    h.textContent = "Version " + e.version;
+    const ul = document.createElement("ul");
+    for (const n of e.notes.slice(0, 8)) {
+      if (typeof n !== "string" || !n.trim()) continue;
+      const li = document.createElement("li");
+      li.textContent = n.slice(0, 300);
+      ul.append(li);
+    }
+    if (ul.children.length) container.append(h, ul);
+  }
+}
+
+// Die lokale neu.json (neueste zuerst), nach einem Update die neue Datei
+async function loadNeuFile() {
+  try {
+    const res = await fetch("neu.json", { cache: "no-cache" });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+// Einmalig nach einem Update „Neu in Version X“ zeigen, wegklickbar. Beim allerersten Start nicht.
+// previous kommt vom Programm und hilft, wenn dieser Browser noch keine Version kennt.
+async function maybeShowNeu(current, previous) {
+  let last = null;
+  try {
+    last = localStorage.getItem("avatarVersion") || previous;
+    localStorage.setItem("avatarVersion", current);
+  } catch {
+    return; // privater Modus: dann lieber gar nichts zeigen
+  }
+  if (!last || last === current || !verAbove(current, last)) return;
+  const entries = (await loadNeuFile()).filter(
+    (e) => e && typeof e.version === "string" && verAbove(e.version, last) && !verAbove(e.version, current)
+  );
+  if (!entries.length) return;
+  $("neuTitle").textContent = `Neu in Version ${current}`;
+  renderNotes($("neuDialogNotes"), entries);
+  $("neuDialog").showModal();
+}
+$("neuDialog").addEventListener("click", (e) => {
+  if (e.target === $("neuDialog")) $("neuDialog").close(); // Klick neben das Kästchen
+});
+
+async function checkUpdate(retry = false) {
   $("updateCheck").disabled = true;
   $("updateText").textContent = "Suche nach Updates …";
   try {
     const u = await request("/api/update");
     $("updateDot").hidden = !u.available;
     $("updateApply").hidden = !u.available || u.git;
+    $("updateBanner").hidden = !u.available;
+    const notes = Array.isArray(u.notes) ? u.notes : [];
+    if (u.available) {
+      $("updateBannerTitle").textContent = `Version ${u.latest} ist da.`;
+      renderNotes($("updateBannerNotes"), notes);
+      renderNotes($("updateNotes"), notes);
+    }
     $("updateText").textContent = u.error
       ? `Installiert ist Version ${u.current}. ${u.error}`
       : !u.available
@@ -1171,12 +1247,17 @@ async function checkUpdate() {
           ? `Version ${u.latest} ist da, du hast ${u.current}. Das hier ist ein Git-Ordner, also im Terminal „git pull“ ausführen.`
           : `Version ${u.latest} ist da, du hast ${u.current}.`;
   } catch (err) {
+    if (err instanceof TypeError && !retry) {
+      // Programm startet wohl gerade neu, gleich nochmal versuchen
+      setTimeout(() => checkUpdate(true), 3000);
+      return;
+    }
     $("updateText").textContent = "Die Suche hat nicht geklappt: " + err.message;
   } finally {
     $("updateCheck").disabled = false;
   }
 }
-$("updateCheck").onclick = checkUpdate;
+$("updateCheck").onclick = () => checkUpdate();
 $("updateApply").onclick = async () => {
   $("updateApply").disabled = $("updateCheck").disabled = true;
   $("updateText").textContent = "Update wird installiert, das dauert einen Moment …";
@@ -1318,3 +1399,5 @@ fillDevices();
 await poll();
 setInterval(poll, 1000);
 checkUpdate();
+// Patch Notes unter „Programm“ nachlesbar, neueste zuerst
+loadNeuFile().then((all) => renderNotes($("neuList"), all));
