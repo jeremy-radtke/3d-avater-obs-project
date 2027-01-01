@@ -1,5 +1,6 @@
 import { post, sendCommand, onCommand } from "./link.js";
 import { createRig, parseSave } from "./rig2d.js";
+import { createMic } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
 let models = [];
@@ -7,6 +8,12 @@ let figures = [];
 let settings = null;
 let has3d = false;
 let micLive = false;
+let testMic = null; // eigenes Mikrofon nur für den Test im Dashboard
+let testTimer = null;
+let testTick = null;
+let testing = false;
+let testDone = false;
+let micNoteErr = null;
 let busy = 0; // laufende Änderungen, solange überschreibt die Abfrage nichts
 let wasOffline = false;
 let loadedVersion = null;
@@ -134,11 +141,15 @@ function showInputs() {
     else if (!f.matches(":active")) f.value = settings[f.id];
     showField(f);
   }
-  $("micBox").hidden = settings.mouth === "camera";
-  $("micNote").textContent = micLive
-    ? "Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben."
-    : "Der Pegel erscheint, sobald das Avatar-Fenster läuft und das Mikrofon erlaubt ist.";
-  if (!micLive) $("level").style.width = 0;
+  // Pegel und Empfindlichkeit bleiben immer sichtbar, auch bei Mund "Kamera"
+  $("micBox").hidden = false;
+  $("micUse").hidden = settings.mouth !== "camera" || !testDone;
+  if (micLive) micNoteErr = null; // Avatar-Fenster liefert den Pegel, alte Fehlermeldung ist hinfällig
+  if (micNoteErr) say("micNote", micNoteErr, true);
+  else if (testing) say("micNote", micLive ? "Das Mikrofon läuft schon im Avatar-Fenster, dessen Pegel zählt weiter." : "Sprich rein: Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben.");
+  else if (micLive) say("micNote", "Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben.");
+  else say("micNote", "Der Pegel erscheint, sobald das Avatar-Fenster läuft und das Mikrofon erlaubt ist, oder direkt über „Mikrofon testen“.");
+  if (!micLive && !testing) $("level").style.width = 0;
   for (const b of document.querySelectorAll("[data-preset]")) {
     const on = Object.entries(PRESETS[b.dataset.preset]).every(([k, v]) => settings[k] === v);
     b.classList.toggle("primary", on);
@@ -157,15 +168,74 @@ for (const f of fields) {
 document.querySelectorAll("[name=mouth]").forEach((r) => (r.onchange = () =>
   change(r.value === "mic" ? { mouth: "mic" } : { mouth: r.value, camera: true })));
 document.querySelectorAll("[data-preset]").forEach((b) => (b.onclick = () => change(PRESETS[b.dataset.preset])));
+function setLevel(db) {
+  $("level").style.width = dbToPercent(db) + "%";
+  $("level").parentElement.classList.toggle("open", db >= threshold());
+}
+
 onCommand((c) => {
   if (typeof c.level !== "number") return;
   if (!micLive && settings) {
     micLive = true;
     showInputs();
   }
-  $("level").style.width = dbToPercent(c.level) + "%";
-  $("level").parentElement.classList.toggle("open", c.level >= threshold());
+  // Läuft das Mikrofon schon im Avatar-Fenster, zählt weiter dessen Pegel
+  if (!testing || micLive) setLevel(c.level);
 });
+
+// ---------- Mikrofon testen (eigenes Mikrofon direkt im Dashboard) ----------
+
+const MIC_ERRORS = {
+  NotAllowedError: "Mikrofon wurde nicht erlaubt. Bitte im Browser für diese Seite erlauben und nochmal auf „Mikrofon testen“ klicken.",
+  NotFoundError: "Kein Mikrofon gefunden. Ist eines angeschlossen?",
+  NotReadableError: "Das Mikrofon wird gerade von einem anderen Programm benutzt.",
+};
+MIC_ERRORS.SecurityError = MIC_ERRORS.NotAllowedError;
+MIC_ERRORS.OverconstrainedError = MIC_ERRORS.NotFoundError;
+
+function stopMicTest() {
+  if (!testing) return;
+  testing = false;
+  clearTimeout(testTimer);
+  clearInterval(testTick);
+  testMic?.stop();
+  testMic = null;
+  $("micTest").textContent = "Mikrofon testen";
+  if (!micLive) setLevel(-100);
+  showInputs();
+}
+
+$("micTest").onclick = async () => {
+  if (testing) return stopMicTest(); // nochmal klicken stoppt
+  const mic = createMic();
+  $("micTest").disabled = true; // sonst startet ein zweiter Klick noch ein Mikrofon
+  try {
+    await mic.start(); // fragt sofort nach der Erlaubnis, Ton wird nur gemessen
+  } catch (err) {
+    micNoteErr = MIC_ERRORS[err?.name] || "Mikrofon startet nicht: " + (err?.message || String(err));
+    showInputs();
+    return;
+  } finally {
+    $("micTest").disabled = false;
+  }
+  testMic = mic;
+  testing = true;
+  testDone = true;
+  micNoteErr = null;
+  $("micTest").textContent = "Test stoppen";
+  // Ohne laufendes Avatar-Fenster zeigt der Balken den Pegel des Dashboard-Mikrofons
+  testTick = setInterval(() => {
+    if (!testMic?.on) return stopMicTest(); // Mikrofon abgezogen
+    if (micLive) return; // Avatar-Fenster liefert weiter dessen Pegel
+    testMic.read(performance.now(), threshold());
+    setLevel(testMic.db);
+  }, 100);
+  testTimer = setTimeout(stopMicTest, 30000); // nach 30 Sekunden von selbst stoppen
+  showInputs();
+};
+
+// Nach dem Test: Mikrofon direkt als Mundquelle anbieten
+$("micUse").onclick = () => change({ mouth: "mic" });
 
 // ---------- Profile ----------
 
@@ -308,7 +378,8 @@ $("restart").onclick = async () => {
   try {
     const { started } = await request("/api/log");
     await post("/api/restart");
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 120; i++) {
+      // bis zu 60 Sekunden auf den Neustart warten (120 * 500 ms)
       await new Promise((r) => setTimeout(r, 500));
       const log = await request("/api/log").catch(() => null);
       if (log && log.started !== started) {

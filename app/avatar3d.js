@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
-import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera } from "./tracking.js";
+import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArmRig } from "./arms3d.js";
 import { connect, applyBackground, onCommand } from "./link.js";
@@ -247,7 +247,8 @@ function maybeDrawDebug(ts) {
     `FPS ${tracker.fps} | Gesicht: ${tracker.faceSeen ? "ja" : "nein"} | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : "aus"}\n` +
     `yaw ${(v.yaw.v * deg).toFixed(1)}° pitch ${(v.pitch.v * deg).toFixed(1)}° roll ${(v.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${v.jaw.v.toFixed(2)} smile ${v.smile.v.toFixed(2)} blink L${v.blinkL.v.toFixed(2)} R${v.blinkR.v.toFixed(2)}\n` +
-    `Blick ${v.gazeX.v.toFixed(2)}/${v.gazeY.v.toFixed(2)}`;
+    `Blick ${v.gazeX.v.toFixed(2)}/${v.gazeY.v.toFixed(2)}\n` +
+    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.5).toFixed(0)} dB | Mund ${v.jaw.v > 0.12 ? "offen" : "zu"}`;
 }
 
 // Abstand, bei dem der ganze Körper mit etwas Luft zum Springen ins Bild passt

@@ -1,4 +1,4 @@
-import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera } from "./tracking.js";
+import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArms } from "./arms2d.js";
 import { createFigure } from "./figure2d.js";
@@ -126,7 +126,8 @@ function maybeDrawDebug(ts) {
     `yaw ${(S.yaw.v * deg).toFixed(1)}° pitch ${(S.pitch.v * deg).toFixed(1)}° roll ${(S.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${S.jaw.v.toFixed(2)} smile ${S.smile.v.toFixed(2)} blink L${S.blinkL.v.toFixed(2)} R${S.blinkR.v.toFixed(2)}\n` +
     `browIn ${S.browInnerUp.v.toFixed(2)} browOut L${S.browOuterL.v.toFixed(2)} R${S.browOuterR.v.toFixed(2)} down L${S.browDownL.v.toFixed(2)} R${S.browDownR.v.toFixed(2)}\n` +
-    `Blick ${S.gazeX.v.toFixed(2)}/${S.gazeY.v.toFixed(2)}`;
+    `Blick ${S.gazeX.v.toFixed(2)}/${S.gazeY.v.toFixed(2)}\n` +
+    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.5).toFixed(0)} dB | Mund ${S.jaw.v > 0.12 ? "offen" : "zu"}`;
 }
 
 function setStatus(text) {
