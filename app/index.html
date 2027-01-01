@@ -101,6 +101,13 @@
             <span><b>Kamera nutzen</b><small>Aus: nur Mikrofon, die Figur blinzelt von selbst.</small></span>
           </label>
           <div class="group">
+            <b>Kamera und Mikrofon</b>
+            <label class="pick">Kamera <select id="camDevice" aria-label="Kamera auswählen"></select></label>
+            <label class="pick">Mikrofon <select id="micDevice" aria-label="Mikrofon auswählen"></select></label>
+            <div class="row"><button type="button" id="showDevices" class="quiet">Geräte anzeigen</button></div>
+            <p class="note">Ist das gewählte Gerät nicht angeschlossen, läuft so lange das Standardgerät.</p>
+          </div>
+          <div class="group">
             <b>Gerade sitzen</b>
             <p class="note">Schaut der Avatar schief, weil die Kamera seitlich oder zu tief steht? Setz dich normal hin und kalibriere.</p>
             <div class="row">

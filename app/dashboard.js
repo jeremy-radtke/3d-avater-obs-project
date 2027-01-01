@@ -1,7 +1,7 @@
 import { post, sendCommand, onCommand, sendMove } from "./link.js";
 import { createRig, parseSave } from "./rig2d.js";
 import { readVeado, isVeado } from "./veado.js";
-import { createMic } from "./mic.js";
+import { createMic, findDevice } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
 let models = [];
@@ -153,6 +153,7 @@ function showInputs() {
   }
   // Pegel und Empfindlichkeit bleiben immer sichtbar, auch bei Mund "Kamera"
   $("micBox").hidden = false;
+  refreshDeviceSelects();
   $("micUse").hidden = settings.mouth !== "camera" || !testDone;
   if (micLive) micNoteErr = null; // Avatar-Fenster liefert den Pegel, alte Fehlermeldung ist hinfällig
   if (micNoteErr) say("micNote", micNoteErr, true);
@@ -221,7 +222,9 @@ $("micTest").onclick = async () => {
   const mic = createMic();
   $("micTest").disabled = true; // sonst startet ein zweiter Klick noch ein Mikrofon
   try {
-    await mic.start(); // fragt sofort nach der Erlaubnis, Ton wird nur gemessen
+    // dieselbe Auswahl wie im Avatar-Fenster, sonst Standardgerät
+    await mic.start(settings?.mic_device); // fragt sofort nach der Erlaubnis, Ton wird nur gemessen
+    fillDevices(); // nach der Erlaubnis sind die Gerätenamen da
   } catch (err) {
     micNoteErr = MIC_ERRORS[err?.name] || "Mikrofon startet nicht: " + (err?.message || String(err));
     showInputs();
@@ -247,6 +250,62 @@ $("micTest").onclick = async () => {
 
 // Nach dem Test: Mikrofon direkt als Mundquelle anbieten
 $("micUse").onclick = () => change({ mouth: "mic" });
+
+// ---------- Kamera und Mikrofon auswählen ----------
+
+let deviceList = [];
+
+// Auswahllisten füllen. Läuft jede Sekunde, deshalb nur bei Änderungen anfassen, sonst klappt die Liste beim Auswählen zu.
+function refreshDeviceSelects() {
+  if (!settings) return;
+  for (const [id, kind, saved] of [["camDevice", "videoinput", settings.cam_device], ["micDevice", "audioinput", settings.mic_device]]) {
+    const sel = $(id);
+    if (document.activeElement === sel && busy) continue;
+    // „default“ und „communications“ sind nur Zweitnamen echter Geräte
+    const list = deviceList.filter((d) => d.kind === kind && d.label && !/^(|default|communications)$/.test(d.deviceId));
+    const found = findDevice(list, kind, saved);
+    const options = [["", "Standard des Systems"], ...list.map((d) => [d.deviceId, d.label])];
+    if (saved?.id && !found) options.push([saved.id, (saved.label || "Gewähltes Gerät") + (list.length ? " (nicht angeschlossen)" : "")]);
+    const key = JSON.stringify(options);
+    if (sel.dataset.list !== key) {
+      sel.dataset.list = key;
+      sel.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+    }
+    sel.value = found ? found.deviceId : saved?.id || "";
+  }
+  $("showDevices").hidden = ["videoinput", "audioinput"].every((kind) => deviceList.some((d) => d.kind === kind && d.label));
+}
+
+async function fillDevices() {
+  deviceList = (await navigator.mediaDevices?.enumerateDevices().catch(() => null)) || deviceList;
+  refreshDeviceSelects();
+}
+
+function pickDevice(key, id) {
+  const d = deviceList.find((x) => x.deviceId === id);
+  if (d || !id) change({ [key]: d ? { id: d.deviceId, label: d.label } : "" });
+}
+$("camDevice").onchange = (e) => pickDevice("cam_device", e.target.value);
+$("micDevice").onchange = (e) => pickDevice("mic_device", e.target.value);
+
+// Gerätenamen gibt es erst nach der Erlaubnis. Einzeln fragen, damit es auch ohne Kamera geht.
+$("showDevices").onclick = async () => {
+  $("showDevices").disabled = true;
+  const denied = [];
+  for (const [type, name] of [["audio", "Mikrofon"], ["video", "Kamera"]]) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ [type]: true });
+      s.getTracks().forEach((t) => t.stop());
+    } catch (err) {
+      denied.push(name + (err?.name === "NotFoundError" ? " nicht gefunden" : " nicht erlaubt"));
+    }
+  }
+  await fillDevices();
+  say("inputMessage", denied.length ? denied.join(", ") + "." : "", true);
+  $("showDevices").disabled = false;
+};
+// Neue Geräte erscheinen von selbst
+navigator.mediaDevices?.addEventListener?.("devicechange", () => fillDevices());
 
 // ---------- Profile ----------
 
@@ -1044,6 +1103,7 @@ showOs(document.querySelector("[name=os]:checked").value);
 await loadModels();
 await loadFigures();
 await loadProfiles();
+fillDevices();
 await poll();
 setInterval(poll, 1000);
 checkUpdate();

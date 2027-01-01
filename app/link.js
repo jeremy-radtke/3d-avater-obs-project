@@ -36,7 +36,7 @@ export function connect(kind, tracker, onState) {
   // Erst Kamera und Mikrofon abgleichen, dann zeichnen lassen
   function apply(state) {
     const s = state.settings;
-    tracker.setInput({ camera: s.camera, mouth: s.mouth, mic: s.mic, calibration: s.calibration });
+    tracker.setInput({ camera: s.camera, mouth: s.mouth, mic: s.mic, calibration: s.calibration, camDevice: s.cam_device, micDevice: s.mic_device });
     onState(state);
   }
   // Befehle aus Dashboard, Tasten und Stream Deck kommen über den Server, verbindet sich selbst neu

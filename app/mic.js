@@ -1,5 +1,32 @@
 import { vowelShares } from "./vowels.js";
 
+// Gespeichertes Gerät in einer Geräteliste finden: erst nach ID, dann nach Name, denn IDs können sich ändern
+export const findDevice = (list, kind, saved) =>
+  saved?.id ? list.find((d) => d.kind === kind && d.deviceId === saved.id) || list.find((d) => d.kind === kind && d.label && d.label === saved.label) : undefined;
+
+// Öffnet Kamera ("video") oder Mikrofon ("audio"). saved ist {id, label} oder leer für den Standard des Systems.
+// missing heißt: Das gewählte Gerät ist nicht da, der Standard läuft.
+export async function openDevice(type, options, saved) {
+  const open = (id) => navigator.mediaDevices.getUserMedia({ [type]: id ? { ...options, deviceId: { exact: id } } : options });
+  if (!saved?.id) return { stream: await open(), missing: false };
+  try {
+    return { stream: await open(saved.id), missing: false };
+  } catch (err) {
+    if (err?.name === "NotAllowedError") throw err;
+  }
+  // Nach Namen suchen geht erst, wenn schon etwas erlaubt und offen ist
+  const stream = await open();
+  const found = findDevice(await navigator.mediaDevices.enumerateDevices(), type + "input", { ...saved, id: "-" });
+  if (!found) return { stream, missing: true };
+  if (stream.getTracks()[0].getSettings().deviceId === found.deviceId) return { stream, missing: false };
+  stream.getTracks().forEach((t) => t.stop()); // nie zwei gleichzeitig offen
+  try {
+    return { stream: await open(found.deviceId), missing: false };
+  } catch {
+    return { stream: await open(), missing: true };
+  }
+}
+
 // Lautstärke und Vokale vom Mikrofon als Mundbewegung. Der Ton wird nur gemessen, nie aufgenommen oder gesendet.
 export function createMic() {
   let stream = null;
@@ -26,11 +53,10 @@ export function createMic() {
       return db;
     },
     vowels,
-    async start() {
-      if (stream) return;
-      const s = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false },
-      });
+    // Liefert true, wenn das gewählte Mikrofon fehlt und der Standard läuft
+    async start(saved) {
+      if (stream) return false;
+      const { stream: s, missing } = await openDevice("audio", { echoCancellation: false, noiseSuppression: true, autoGainControl: false }, saved);
       stream = s;
       audio = new (window.AudioContext || window.webkitAudioContext)();
       analyser = audio.createAnalyser();
@@ -38,8 +64,9 @@ export function createMic() {
       buffer = new Float32Array(analyser.fftSize);
       audio.createMediaStreamSource(s).connect(analyser);
       // Mikrofon abgezogen: beim nächsten Abgleich neu starten
-      s.getAudioTracks()[0].onended = () => this.stop();
+      s.getAudioTracks()[0].onended = () => s === stream && this.stop();
       wake();
+      return missing;
     },
     stop() {
       stream?.getTracks().forEach((t) => t.stop());
