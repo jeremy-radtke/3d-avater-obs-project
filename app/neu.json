@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.19.0",
+    "notes": [
+      "Twitch: Zuschauer lösen Stimmungen und Emotes per Chatbefehl oder Kanalpunkte aus, du ordnest sie im Dashboard zu",
+      "Anmeldung mit einem Code auf twitch.tv, sie bleibt nur auf deinem Rechner",
+      "Pausen gegen Spam und ein Notstopp, auch per Taste oder Stream Deck"
+    ],
+    "en": [
+      "Twitch: viewers trigger moods and emotes with chat commands or channel points, you assign them in the dashboard",
+      "Sign in with a code on twitch.tv, it stays only on your computer",
+      "Pauses against spam and an emergency stop, also by key or Stream Deck"
+    ]
+  },
+  {
     "version": "1.18.0",
     "notes": [
       "Gegenstände verschieben: Regler für links, rechts, hoch und runter, dazu GIFs, auch animiert am 3D-Avatar",

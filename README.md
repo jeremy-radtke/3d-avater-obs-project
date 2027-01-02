@@ -34,7 +34,9 @@ Items on the avatar can be pictures, GIFs, GLB models, built-in effects (fire, s
 
 Keys in the avatar window: `F1` to `F10` moods, `9` calibrate, `8` AFK, `7` mute mouth, `G` green screen, `H` hands, `V` camera picture, `D` readings. 3D only: `F` full body, arrow keys walk, `Shift` run, `1` to `5` emotes, `0` back to the center. Moods and emotes can be reassigned in the dashboard and also work inside games with a modifier key. That needs the app from version 1.4.0 on, updating with the button is not enough.
 
-For Stream Deck and similar: `http://127.0.0.1:8420/do/mood/happy`, `/do/emote/wave`, `/do/calibrate`, `/do/afk`, `/do/mute`, `/do/item/1`, `/do/scene/1`, `/do/silence`.
+For Stream Deck and similar: `http://127.0.0.1:8420/do/mood/happy`, `/do/emote/wave`, `/do/calibrate`, `/do/afk`, `/do/mute`, `/do/item/1`, `/do/scene/1`, `/do/silence`, `/do/viewers/stop`.
+
+Twitch viewers can trigger moods and emotes with chat commands or channel points. You sign in with a code on twitch.tv and assign the triggers in the dashboard. The app can only read, and the sign-in is stored only in `data/twitch.json` on your computer, never in profiles or the log. There are pauses against spam and an emergency stop.
 
 ## Publish an update
 

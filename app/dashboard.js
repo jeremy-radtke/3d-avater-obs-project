@@ -91,6 +91,7 @@ function show(state) {
   showItems();
   showLooks();
   showKeys(state.hotkeys);
+  showTwitch(state);
   // Schon vor Version 1.12 angelegte Quellen zeigen fest 2D oder 3D
   const oldSource = state.obs > 0 && !state.obsScene;
   $("obsState").textContent = !state.obs && !state.obsScene
@@ -615,6 +616,8 @@ const ACTIONS = [
   ...Array.from({ length: 20 }, (_, i) => ["item:" + (i + 1), t("Gegenstand ") + (i + 1)]),
   ...Array.from({ length: 10 }, (_, i) => ["scene:" + (i + 1), t("Szene ") + (i + 1)]),
   ["silence", t("Alle Töne stoppen")],
+  ["viewers:stop", t("Twitch-Notstopp")],
+  ["viewers:go", t("Twitch wieder freigeben")],
   ["show:3d", t("OBS zeigt 3D")],
   ["show:2d", t("OBS zeigt 2D")],
   ["show:both", t("OBS zeigt beide")],
@@ -2284,6 +2287,133 @@ $("placeSize").oninput = () => {
 };
 $("placeSize").onchange = () => setPlace([...placeNow()]);
 $("placeMirror").onchange = (e) => setPlace([...placeNow().slice(0, 3), e.target.checked ? 1 : 0]);
+
+// ---------- Twitch ----------
+
+const TWITCH_TIMES = ["twitch_pause", "twitch_user_pause", "twitch_hold"];
+let twitch = null;
+let twitchShown = ""; // läuft jede Sekunde, Listen nur bei Änderungen neu bauen
+
+const showSeconds = (id) => (document.querySelector(`output[for=${id}]`).textContent = t`${$(id).value} Sekunden`);
+
+function showTwitch(state) {
+  twitch = state.twitch;
+  const on = twitch.status === "live" || twitch.status === "connecting";
+  $("twitchLogin").hidden = on;
+  $("twitchLogin").disabled = !twitch.ready;
+  $("twitchLogin").textContent = twitch.status === "code" ? t("Neuen Code holen") : t("Bei Twitch anmelden");
+  $("twitchLogout").hidden = twitch.status === "off";
+  $("twitchLogout").textContent = on ? t("Abmelden") : t("Abbrechen");
+  $("twitchCode").hidden = twitch.status !== "code";
+  if (twitch.code) {
+    $("twitchCodeText").textContent = twitch.code;
+    $("twitchUrl").href = twitch.url;
+  }
+  const text = !twitch.ready ? t("In dieser Version fehlt noch die Twitch-Kennung.")
+    : twitch.status === "live" ? t`Verbunden als ${twitch.login}.`
+    : twitch.status === "connecting" ? t("Verbinde mit Twitch …")
+    : twitch.status === "code" ? t("Warte auf deine Bestätigung …") : t("Nicht angemeldet.");
+  // Nur bei Änderung schreiben, sonst liest ein Screenreader es jede Sekunde vor
+  const put = (id, value, bad) => $(id).textContent !== value && say(id, value, bad);
+  put("twitchState", text);
+  put("twitchMessage", twitch.error ? t(twitch.error) : "", true);
+  const stop = settings.twitch_stop;
+  $("twitchStop").classList.toggle("primary", stop);
+  $("twitchStop").setAttribute("aria-pressed", stop);
+  const label = stop ? t("Wieder freigeben") : t("Notstopp");
+  if ($("twitchStop").textContent !== label) $("twitchStop").textContent = label;
+  put("twitchStopState", stop ? t("Notstopp ist an. Zuschauer lösen nichts aus.") : "");
+  for (const id of TWITCH_TIMES) {
+    if (!$(id).matches(":active")) $(id).value = settings[id];
+    showSeconds(id);
+  }
+  const key = JSON.stringify([settings.twitch_rules, settings.figure, twitch.rewards, twitch.points, twitch.status]);
+  if (key === twitchShown) return;
+  twitchShown = key;
+  renderTwitch();
+}
+
+const twitchActionName = (action) => {
+  const [kind, name] = action.split(":");
+  return (kind === "mood" && stateLabel(figureNow() || COMIC, name)) || ACTIONS.find(([id]) => id === action)?.[1] || action;
+};
+
+function renderTwitch() {
+  $("twitchEmpty").hidden = settings.twitch_rules.length > 0;
+  $("twitchRules").replaceChildren(...settings.twitch_rules.map((rule) => {
+    const li = document.createElement("li");
+    const b = document.createElement("b");
+    b.textContent = `${rule.title} → ${twitchActionName(rule.do)}`;
+    li.append(
+      b,
+      button(t("Testen"), t`${rule.title} testen`, () => twitchPost("test", { do: rule.do }, "twitchFormMessage")),
+      button(t("Entfernen"), t`${rule.title} entfernen`, () => change({ twitch_rules: settings.twitch_rules.filter((r) => r.kind !== rule.kind || r.match !== rule.match) }), true),
+    );
+    return li;
+  }));
+  const keep = (select, options) => {
+    const before = select.value;
+    select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+    if (options.some(([value]) => value === before)) select.value = before;
+  };
+  // Zusätzliche Zustände nur, wenn die gewählte Figur sie hat
+  const extra = new Set(statesOf(figureNow() || COMIC));
+  keep($("twitchDo"), ACTIONS.filter(([id]) => id.startsWith("emote:") || (id.startsWith("mood:") && id !== "mood:neutral" && (!/^mood:x/.test(id) || extra.has(id.slice(5)))))
+    .map(([id]) => [id, twitchActionName(id)]));
+  keep($("twitchReward"), twitch.rewards.map((r) => [r.id, r.title]));
+  showTwitchKind();
+}
+
+function showTwitchKind() {
+  const reward = $("twitchKind").value === "reward";
+  $("twitchCommand").hidden = reward;
+  $("twitchReward").hidden = !reward || !twitch.rewards.length;
+  $("twitchReload").hidden = !reward || !twitch.login;
+  say("twitchFormMessage", !reward || twitch.rewards.length ? ""
+    : !twitch.login ? t("Erst bei Twitch anmelden.")
+    : twitch.points === false ? t("Kanalpunkte gibt es bei Twitch erst als Affiliate oder Partner. Chatbefehle gehen trotzdem.")
+    : t("Noch keine Belohnungen gefunden. Leg sie bei Twitch an und lade sie hier neu."));
+}
+
+async function twitchPost(what, body = {}, where = "twitchMessage") {
+  busy++;
+  try {
+    const state = await post("/api/twitch/" + what, body);
+    say(where, "");
+    if (busy === 1) show(state);
+  } catch (err) {
+    say(where, err.message, true);
+  } finally {
+    busy--;
+  }
+}
+
+$("twitchLogin").onclick = () => twitchPost("login");
+$("twitchLogout").onclick = () => twitchPost("logout");
+$("twitchReload").onclick = () => twitchPost("rewards", {}, "twitchFormMessage");
+$("twitchStop").onclick = async () => {
+  await act(settings.twitch_stop ? "viewers:go" : "viewers:stop");
+  poll();
+};
+$("twitchKind").onchange = showTwitchKind;
+for (const id of TWITCH_TIMES) {
+  $(id).oninput = () => showSeconds(id);
+  $(id).onchange = () => change({ [id]: Number($(id).value) });
+}
+$("twitchForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const kind = $("twitchKind").value;
+  const command = "!" + $("twitchCommand").value.trim().replace(/^!+/, "").toLowerCase();
+  const match = kind === "chat" ? command : $("twitchReward").value;
+  if (kind === "chat" && !/^![\p{L}\p{N}_-]{1,30}$/u.test(match)) return say("twitchFormMessage", t("Ein Befehl ist ein einzelnes Wort aus Buchstaben und Zahlen, zum Beispiel !winken."), true);
+  if (!match) return;
+  if (settings.twitch_rules.some((r) => r.kind === kind && r.match === match)) return say("twitchFormMessage", t("Das ist schon zugeordnet. Entferne erst den alten Eintrag."), true);
+  if (settings.twitch_rules.length >= 50) return say("twitchFormMessage", t("Mehr als 50 Zuordnungen gehen nicht."), true);
+  const title = kind === "chat" ? match : $("twitchReward").selectedOptions[0].textContent;
+  await change({ twitch_rules: [...settings.twitch_rules, { kind, match, title, do: $("twitchDo").value }] });
+  $("twitchCommand").value = "";
+  say("twitchFormMessage", "");
+};
 
 // ---------- OBS-Anleitung ----------
 

@@ -28,6 +28,7 @@
       <a href="#modelle">3D-Modelle</a>
       <a href="#figuren">2D-Figuren</a>
       <a href="#sachen">Gegenstände</a>
+      <a href="#twitch">Twitch</a>
       <a href="#obs">OBS</a>
       <a href="#hilfe">Hilfe</a>
       <a href="#update">Programm<span id="updateDot" class="dot" hidden></span></a>
@@ -447,6 +448,56 @@
       </div>
     </section>
 
+    <section id="twitch">
+      <h2>Twitch</h2>
+      <p class="note">Zuschauer lösen Stimmungen und Emotes aus, per Chatbefehl oder Kanalpunkte. Ohne Anmeldung ist alles aus.</p>
+      <div class="box">
+        <div class="row">
+          <button type="button" id="twitchStop" aria-pressed="false">Notstopp</button>
+          <span id="twitchStopState" class="note" role="status"></span>
+        </div>
+        <div class="row">
+          <button type="button" id="twitchLogin" class="primary">Bei Twitch anmelden</button>
+          <button type="button" id="twitchLogout" class="quiet" hidden>Abmelden</button>
+          <span id="twitchState" role="status"></span>
+        </div>
+        <div id="twitchCode" class="ask" hidden>
+          <p>Öffne die Seite bei Twitch und bestätige dort diesen Code:</p>
+          <div class="row"><code id="twitchCodeText"></code><a id="twitchUrl" target="_blank" rel="noopener noreferrer">Seite bei Twitch öffnen</a></div>
+        </div>
+        <p id="twitchMessage" class="message" role="status"></p>
+        <p class="note">Die App darf nur lesen: den Chat und das Einlösen von Kanalpunkten. Die Anmeldung liegt nur auf diesem Rechner und steckt nie in Profilen.</p>
+      </div>
+      <div class="box">
+        <h3>Was löst was aus?</h3>
+        <ul id="twitchRules" class="profiles"></ul>
+        <p id="twitchEmpty" class="note">Noch nichts zugeordnet.</p>
+        <form id="twitchForm" class="row">
+          <select id="twitchKind" aria-label="Auslöser"><option value="chat">Chatbefehl</option><option value="reward">Kanalpunkte</option></select>
+          <input id="twitchCommand" class="text" aria-label="Chatbefehl" placeholder="z. B. !winken" maxlength="31" autocomplete="off" />
+          <select id="twitchReward" aria-label="Belohnung" hidden></select>
+          <button type="button" id="twitchReload" class="quiet" hidden>Belohnungen neu laden</button>
+          <select id="twitchDo" aria-label="Aktion"></select>
+          <button type="submit">Hinzufügen</button>
+        </form>
+        <p id="twitchFormMessage" class="message" role="status"></p>
+        <p class="note">„Testen“ geht auch ohne Twitch und ohne live zu sein. Emotes zeigt nur der 3D-Avatar.</p>
+      </div>
+      <div class="box">
+        <h3>Schutz vor Spam</h3>
+        <label class="slider" for="twitch_pause"><span><b>Pause zwischen zwei Aktionen</b><output for="twitch_pause"></output></span>
+          <input type="range" id="twitch_pause" min="0" max="120" step="1" />
+        </label>
+        <label class="slider" for="twitch_user_pause"><span><b>Pause pro Person im Chat</b><output for="twitch_user_pause"></output></span>
+          <input type="range" id="twitch_user_pause" min="0" max="600" step="5" />
+        </label>
+        <label class="slider" for="twitch_hold"><span><b>So lange bleibt eine Stimmung</b><output for="twitch_hold"></output></span>
+          <input type="range" id="twitch_hold" min="3" max="120" step="1" />
+        </label>
+        <p class="note">Chatbefehle während der Pause verfallen. Eingelöste Kanalpunkte warten, bis sie dran sind. Der Notstopp verwirft auch alles Wartende, Punkte gibst du bei Twitch zurück.</p>
+      </div>
+    </section>
+
     <section id="obs">
       <h2>Mit OBS verbinden</h2>
       <p>Der Hintergrund ist automatisch durchsichtig, ohne Greenscreen und ohne Zuschneiden.</p>
@@ -555,7 +606,7 @@
       <details><summary>Meine Miene wird nicht oder falsch erkannt</summary><p>Oben unter „Stimmungen und Tasten“ bei „Stimmung am Gesicht erkennen“ gibt es eine Anleitung mit Live-Balken. Meistens hilft neu kalibrieren mit entspanntem Gesicht. Zeigt die Figur das falsche Bild, ordne ihre Zustände dort neu zu.</p></details>
       <details><summary>Hände werden schlecht erkannt</summary><p>Setz dich etwas weiter weg, sorg für Licht von vorn und halte die Hände nicht übereinander oder vors Gesicht. Die Tiefe wird nur geschätzt, weil es eine einzelne Kamera ist.</p></details>
       <details><summary>Es ruckelt</summary><p>Oben bei „Leistung“ auf „Sparsam“ stellen, Hände ausschalten, andere Programme schließen oder ein kleineres Modell nehmen. <kbd>D</kbd> im Avatar-Fenster zeigt die Bilder pro Sekunde.</p></details>
-      <details><summary>Was passiert mit Kamerabild und Ton?</summary><p>Beides wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates.</p></details>
+      <details><summary>Was passiert mit Kamerabild und Ton?</summary><p>Beides wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates. Meldest du dich bei Twitch an, liest die App dort Chat und Kanalpunkte mit.</p></details>
     </section>
 
     <section id="update">
