@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.20.0",
+    "notes": [
+      "Twitch: Auch Follows und Subs lösen jetzt Stimmungen und Emotes aus",
+      "Dafür einmal bei Twitch abmelden und neu anmelden, Chat und Kanalpunkte gehen auch ohne"
+    ],
+    "en": [
+      "Twitch: follows and subs now trigger moods and emotes too",
+      "For this, sign out of Twitch and sign in again once, chat and channel points work without it"
+    ]
+  },
+  {
     "version": "1.19.1",
     "notes": [
       "Twitch: Die Anmeldung ist jetzt freigeschaltet"

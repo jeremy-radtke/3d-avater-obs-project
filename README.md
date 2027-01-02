@@ -36,7 +36,7 @@ Keys in the avatar window: `F1` to `F10` moods, `9` calibrate, `8` AFK, `7` mute
 
 For Stream Deck and similar: `http://127.0.0.1:8420/do/mood/happy`, `/do/emote/wave`, `/do/calibrate`, `/do/afk`, `/do/mute`, `/do/item/1`, `/do/scene/1`, `/do/silence`, `/do/viewers/stop`.
 
-Twitch viewers can trigger moods and emotes with chat commands or channel points. You sign in with a code on twitch.tv and assign the triggers in the dashboard. The app can only read, and the sign-in is stored only in `data/twitch.json` on your computer, never in profiles or the log. There are pauses against spam and an emergency stop.
+Twitch viewers can trigger moods and emotes with chat commands, channel points, follows or subs. You sign in with a code on twitch.tv and assign the triggers in the dashboard. The app can only read, and the sign-in is stored only in `data/twitch.json` on your computer, never in profiles or the log. There are pauses against spam and an emergency stop.
 
 ## Publish an update
 
