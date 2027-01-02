@@ -76,7 +76,12 @@ TWITCH_ID = os.environ.get("AVATAR_TWITCH_ID", "xuh77h23uomn4f1vjc8ve2ifynj0zy")
 TWITCH_AUTH = os.environ.get("AVATAR_TWITCH_AUTH", "https://id.twitch.tv/oauth2")
 TWITCH_API = os.environ.get("AVATAR_TWITCH_API", "https://api.twitch.tv/helix")
 TWITCH_WS = os.environ.get("AVATAR_TWITCH_WS", "wss://eventsub.wss.twitch.tv/ws")
-TWITCH_SCOPES = "user:read:chat channel:read:redemptions"  # nur lesen
+TWITCH_SCOPES = "user:read:chat channel:read:redemptions moderator:read:followers channel:read:subscriptions"  # nur lesen
+# Zusätzliche Auslöser: Ereignis bei Twitch, Version, Art der Zuordnung, nötige Erlaubnis
+TWITCH_EXTRA = (("channel.follow", "2", "follow", "moderator:read:followers"),
+                ("channel.subscribe", "1", "sub", "channel:read:subscriptions"),
+                ("channel.subscription.message", "1", "sub", "channel:read:subscriptions"),
+                ("channel.subscription.gift", "1", "sub", "channel:read:subscriptions"))
 MAX_RULES = 50
 MAX_WAITING = 20  # so viele Einlösungen warten höchstens auf die Pause
 # Patch Notes aus dem Netz begrenzen: Größe, Anzahl, Länge
@@ -126,7 +131,7 @@ DEFAULTS = {"lang": "de", "model": "builtin/test.vrm", "figure": "builtin/comic"
             "auto_mood": False, "mood_sense": 0.6, "neutral_face": [],
             # Tasten, global gelten sie mit Zusatztaste auch in anderen Programmen
             "keys": DEFAULT_KEYS, "global_keys": False, "modifier": "ctrl+shift",
-            # Was Zuschauer auf Twitch auslösen: {"kind": "chat" oder "reward", "match": Befehl oder ID, "title", "do"}
+            # Was Zuschauer auf Twitch auslösen: {"kind": "chat", "reward", "follow" oder "sub", "match": Befehl, ID oder wie "kind", "title", "do"}
             "twitch_rules": [], "twitch_stop": False,
             # Sekunden: Pause zwischen zwei Aktionen, Pause pro Person im Chat, Dauer einer Stimmung
             "twitch_pause": 5.0, "twitch_user_pause": 30.0, "twitch_hold": 15.0}
@@ -351,21 +356,23 @@ def effect_info(path):
 
 
 def clean_rules(given):
-    """Zuordnungen für Twitch. Jeder Befehl und jede Belohnung löst genau eine Aktion aus."""
+    """Zuordnungen für Twitch. Jeder Befehl, jede Belohnung, Follow und Sub löst genau eine Aktion aus."""
     out, used = [], set()
     for r in given if isinstance(given, list) else []:
-        if not isinstance(r, dict) or r.get("kind") not in ("chat", "reward") or r.get("do") not in VIEWER_ACTIONS or not isinstance(r.get("match"), str):
+        if not isinstance(r, dict) or r.get("kind") not in ("chat", "reward", "follow", "sub") or r.get("do") not in VIEWER_ACTIONS or not isinstance(r.get("match"), str):
             continue
         if r["kind"] == "chat":
             match = "!" + r["match"].strip().lstrip("!").casefold()
             ok = re.fullmatch(r"![\w-]{1,30}", match)
+        elif r["kind"] != "reward":
+            match = ok = r["kind"]
         else:
             match = r["match"]
             ok = re.fullmatch(r"[\w-]{1,80}", match)
         if not ok or (r["kind"], match) in used:
             continue
         used.add((r["kind"], match))
-        out.append({"kind": r["kind"], "match": match, "title": match if r["kind"] == "chat" else str(r.get("title") or match)[:100], "do": r["do"]})
+        out.append({"kind": r["kind"], "match": match, "title": match if r["kind"] != "reward" else str(r.get("title") or match)[:100], "do": r["do"]})
     return out[:MAX_RULES]
 
 
@@ -672,8 +679,8 @@ def run_action(action):
 # ---------- Zuschauer auf Twitch ----------
 # Der Server spricht selbst mit Twitch. Das Token verlässt ihn nur dorthin, das Dashboard bekommt es nie zu sehen.
 
-viewers = {"next": 0.0, "people": {}, "waiting": deque(), "timer": None, "mood_timer": None, "mood_run": 0}
-twitch = {"run": 0, "status": "off", "code": None, "url": None, "login": None, "points": None, "rewards": [], "error": None}
+viewers = {"next": 0.0, "people": {}, "waiting": deque(), "timer": None, "mood_timer": None, "mood_run": 0, "followed": set()}
+twitch = {"run": 0, "status": "off", "code": None, "url": None, "login": None, "points": None, "rewards": [], "extra": [], "relogin": False, "error": None}
 twitch_tokens = {}  # access, refresh, user_id, login
 token_lock = threading.RLock()  # immer vor „lock“ nehmen, hier wird auch aufs Netz gewartet
 
@@ -683,7 +690,7 @@ class TwitchGone(UserError):
 
 
 def viewer_event(kind, match, person):
-    """Ein Chatbefehl oder eine Einlösung. Chat verfällt während der Pause, bezahlte Einlösungen warten."""
+    """Chat und Follows kosten nichts und verfallen während der Pause. Bezahltes wartet, also Einlösungen und Subs."""
     with lock:
         rule = next((r for r in settings["twitch_rules"] if r["kind"] == kind and r["match"] == match), None)
         if not rule or settings["twitch_stop"]:
@@ -694,8 +701,13 @@ def viewer_event(kind, match, person):
                 return
             viewers["people"] = {p: until for p, until in viewers["people"].items() if until > now}
             viewers["people"][person] = now + settings["twitch_user_pause"]
+        elif kind == "follow":
+            # Jede Person zählt nur einmal, sonst ließe sich mit Entfolgen und Folgen spammen
+            if viewers["waiting"] or now < viewers["next"] or person in viewers["followed"]:
+                return
+            viewers["followed"].add(person)
         elif len(viewers["waiting"]) >= MAX_WAITING:
-            log("Twitch: zu viele Einlösungen auf einmal, eine ausgelassen")
+            log("Twitch: zu viel auf einmal, eine Aktion ausgelassen")
             return
         viewers["waiting"].append(rule)
         viewer_next()
@@ -877,7 +889,7 @@ def twitch_rewards():
 
 
 def twitch_state():
-    return {"ready": bool(TWITCH_ID), **{k: twitch[k] for k in ("status", "code", "url", "login", "points", "rewards", "error")}}
+    return {"ready": bool(TWITCH_ID), **{k: twitch[k] for k in ("status", "code", "url", "login", "points", "rewards", "extra", "relogin", "error")}}
 
 
 def twitch_new_run(**values):
@@ -958,7 +970,7 @@ def twitch_forget(error=None, run=None):
         token = twitch_tokens.get("access")
         twitch_tokens.clear()
         TWITCH_FILE.unlink(missing_ok=True)
-        twitch_new_run(status="off", login=None, points=None, rewards=[], error=error)
+        twitch_new_run(status="off", login=None, points=None, rewards=[], extra=[], relogin=False, error=error)
         return token
 
 
@@ -1004,7 +1016,7 @@ def twitch_loop(run):
 
 
 def twitch_session(run):
-    twitch_validate()
+    allowed = twitch_validate().get("scopes") or []
     twitch_rewards()
     ws, session = twitch_open(TWITCH_WS)
     try:
@@ -1016,10 +1028,23 @@ def twitch_session(run):
             code, _ = twitch_call("/eventsub/subscriptions", {"type": kind, "version": "1", "condition": condition, "transport": {"method": "websocket", "session_id": session["id"]}})
             if code not in (202, 409):
                 raise UserError("Twitch hat die Verbindung nicht angenommen.")
+        extra = []
+        for kind, version, rule, scope in TWITCH_EXTRA:
+            if scope not in allowed:
+                continue  # Anmeldung aus 1.19, der Rest geht trotzdem
+            condition = {"broadcaster_user_id": me, **({"moderator_user_id": me} if rule == "follow" else {})}
+            code, _ = twitch_call("/eventsub/subscriptions", {"type": kind, "version": version, "condition": condition, "transport": {"method": "websocket", "session_id": session["id"]}})
+            if code in (202, 409):
+                if rule not in extra:
+                    extra.append(rule)
+            elif code in (400, 403):
+                log(f"Twitch lässt {kind} für diesen Kanal nicht zu")  # Subs gibt es erst als Affiliate oder Partner
+            else:
+                raise UserError("Twitch hat die Verbindung nicht angenommen.")
         with lock:
             if twitch["run"] != run:
                 return
-            twitch.update(status="live", error=None)
+            twitch.update(status="live", error=None, extra=extra, relogin=not set(TWITCH_SCOPES.split()) <= set(allowed))
         log("Mit Twitch verbunden")
         seen = deque(maxlen=500)  # Twitch schickt manches doppelt
         heard = checked = time.monotonic()
@@ -1091,6 +1116,13 @@ def twitch_message(message, seen):
             viewer_event("chat", words_said[0].casefold(), event["chatter_user_id"])
     elif meta["subscription_type"] == "channel.channel_points_custom_reward_redemption.add":
         viewer_event("reward", event["reward"]["id"], event["user_id"])
+    elif meta["subscription_type"] == "channel.follow":
+        viewer_event("follow", "follow", event["user_id"])
+    elif meta["subscription_type"] in ("channel.subscription.message", "channel.subscription.gift"):
+        viewer_event("sub", "sub", event.get("user_id"))  # anonym Verschenktes hat keine Person
+    elif meta["subscription_type"] == "channel.subscribe" and not event.get("is_gift"):
+        # Verschenkte Subs zählen einmal über „gift“, sonst käme jede beschenkte Person einzeln dazu
+        viewer_event("sub", "sub", event["user_id"])
 
 
 class WebSocket:

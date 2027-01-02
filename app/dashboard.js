@@ -2327,12 +2327,13 @@ function showTwitch(state) {
     if (!$(id).matches(":active")) $(id).value = settings[id];
     showSeconds(id);
   }
-  const key = JSON.stringify([settings.twitch_rules, settings.figure, twitch.rewards, twitch.points, twitch.status]);
+  const key = JSON.stringify([settings.twitch_rules, settings.figure, twitch.rewards, twitch.points, twitch.status, twitch.extra, twitch.relogin]);
   if (key === twitchShown) return;
   twitchShown = key;
   renderTwitch();
 }
 
+const twitchTitle = (rule) => rule.kind === "follow" ? t("Neuer Follow") : rule.kind === "sub" ? t("Neuer Sub") : rule.title;
 const twitchActionName = (action) => {
   const [kind, name] = action.split(":");
   return (kind === "mood" && stateLabel(figureNow() || COMIC, name)) || ACTIONS.find(([id]) => id === action)?.[1] || action;
@@ -2343,11 +2344,11 @@ function renderTwitch() {
   $("twitchRules").replaceChildren(...settings.twitch_rules.map((rule) => {
     const li = document.createElement("li");
     const b = document.createElement("b");
-    b.textContent = `${rule.title} → ${twitchActionName(rule.do)}`;
+    b.textContent = `${twitchTitle(rule)} → ${twitchActionName(rule.do)}`;
     li.append(
       b,
-      button(t("Testen"), t`${rule.title} testen`, () => twitchPost("test", { do: rule.do }, "twitchFormMessage")),
-      button(t("Entfernen"), t`${rule.title} entfernen`, () => change({ twitch_rules: settings.twitch_rules.filter((r) => r.kind !== rule.kind || r.match !== rule.match) }), true),
+      button(t("Testen"), t`${twitchTitle(rule)} testen`, () => twitchPost("test", { do: rule.do }, "twitchFormMessage")),
+      button(t("Entfernen"), t`${twitchTitle(rule)} entfernen`, () => change({ twitch_rules: settings.twitch_rules.filter((r) => r.kind !== rule.kind || r.match !== rule.match) }), true),
     );
     return li;
   }));
@@ -2365,10 +2366,17 @@ function renderTwitch() {
 }
 
 function showTwitchKind() {
-  const reward = $("twitchKind").value === "reward";
-  $("twitchCommand").hidden = reward;
+  const kind = $("twitchKind").value;
+  const reward = kind === "reward";
+  $("twitchCommand").hidden = kind !== "chat";
   $("twitchReward").hidden = !reward || !twitch.rewards.length;
   $("twitchReload").hidden = !reward || !twitch.login;
+  if (kind === "follow" || kind === "sub") {
+    return say("twitchFormMessage", twitch.relogin ? t("Für Follows und Subs einmal abmelden und neu anmelden.")
+      : twitch.status === "live" && !twitch.extra.includes(kind) ? t("Twitch meldet das für deinen Kanal nicht. Subs gibt es erst als Affiliate oder Partner.")
+      : kind === "follow" ? t("Jede Person zählt einmal, bis du die App neu startest.")
+      : t("Zählt neue und verschenkte Subs, Verlängerungen nur, wenn sie im Chat geteilt werden. Ein Geschenk an mehrere zählt einmal."));
+  }
   say("twitchFormMessage", !reward || twitch.rewards.length ? ""
     : !twitch.login ? t("Erst bei Twitch anmelden.")
     : twitch.points === false ? t("Kanalpunkte gibt es bei Twitch erst als Affiliate oder Partner. Chatbefehle gehen trotzdem.")
@@ -2404,15 +2412,15 @@ $("twitchForm").onsubmit = async (e) => {
   e.preventDefault();
   const kind = $("twitchKind").value;
   const command = "!" + $("twitchCommand").value.trim().replace(/^!+/, "").toLowerCase();
-  const match = kind === "chat" ? command : $("twitchReward").value;
+  const match = kind === "chat" ? command : kind === "reward" ? $("twitchReward").value : kind;
   if (kind === "chat" && !/^![\p{L}\p{N}_-]{1,30}$/u.test(match)) return say("twitchFormMessage", t("Ein Befehl ist ein einzelnes Wort aus Buchstaben und Zahlen, zum Beispiel !winken."), true);
   if (!match) return;
   if (settings.twitch_rules.some((r) => r.kind === kind && r.match === match)) return say("twitchFormMessage", t("Das ist schon zugeordnet. Entferne erst den alten Eintrag."), true);
   if (settings.twitch_rules.length >= 50) return say("twitchFormMessage", t("Mehr als 50 Zuordnungen gehen nicht."), true);
-  const title = kind === "chat" ? match : $("twitchReward").selectedOptions[0].textContent;
+  const title = kind !== "reward" ? match : $("twitchReward").selectedOptions[0].textContent;
   await change({ twitch_rules: [...settings.twitch_rules, { kind, match, title, do: $("twitchDo").value }] });
   $("twitchCommand").value = "";
-  say("twitchFormMessage", "");
+  showTwitchKind();
 };
 
 // ---------- OBS-Anleitung ----------

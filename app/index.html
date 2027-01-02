@@ -450,7 +450,7 @@
 
     <section id="twitch">
       <h2>Twitch</h2>
-      <p class="note">Zuschauer lösen Stimmungen und Emotes aus, per Chatbefehl oder Kanalpunkte. Ohne Anmeldung ist alles aus.</p>
+      <p class="note">Zuschauer lösen Stimmungen und Emotes aus, per Chatbefehl, Kanalpunkte, Follow oder Sub. Ohne Anmeldung ist alles aus.</p>
       <div class="box">
         <div class="row">
           <button type="button" id="twitchStop" aria-pressed="false">Notstopp</button>
@@ -466,14 +466,14 @@
           <div class="row"><code id="twitchCodeText"></code><a id="twitchUrl" target="_blank" rel="noopener noreferrer">Seite bei Twitch öffnen</a></div>
         </div>
         <p id="twitchMessage" class="message" role="status"></p>
-        <p class="note">Die App darf nur lesen: den Chat und das Einlösen von Kanalpunkten. Die Anmeldung liegt nur auf diesem Rechner und steckt nie in Profilen.</p>
+        <p class="note">Die App darf nur lesen: Chat, eingelöste Kanalpunkte, Follows und Subs. Die Anmeldung liegt nur auf diesem Rechner und steckt nie in Profilen.</p>
       </div>
       <div class="box">
         <h3>Was löst was aus?</h3>
         <ul id="twitchRules" class="profiles"></ul>
         <p id="twitchEmpty" class="note">Noch nichts zugeordnet.</p>
         <form id="twitchForm" class="row">
-          <select id="twitchKind" aria-label="Auslöser"><option value="chat">Chatbefehl</option><option value="reward">Kanalpunkte</option></select>
+          <select id="twitchKind" aria-label="Auslöser"><option value="chat">Chatbefehl</option><option value="reward">Kanalpunkte</option><option value="follow">Neuer Follow</option><option value="sub">Neuer Sub</option></select>
           <input id="twitchCommand" class="text" aria-label="Chatbefehl" placeholder="z. B. !winken" maxlength="31" autocomplete="off" />
           <select id="twitchReward" aria-label="Belohnung" hidden></select>
           <button type="button" id="twitchReload" class="quiet" hidden>Belohnungen neu laden</button>
@@ -494,7 +494,7 @@
         <label class="slider" for="twitch_hold"><span><b>So lange bleibt eine Stimmung</b><output for="twitch_hold"></output></span>
           <input type="range" id="twitch_hold" min="3" max="120" step="1" />
         </label>
-        <p class="note">Chatbefehle während der Pause verfallen. Eingelöste Kanalpunkte warten, bis sie dran sind. Der Notstopp verwirft auch alles Wartende, Punkte gibst du bei Twitch zurück.</p>
+        <p class="note">Chatbefehle und Follows während der Pause verfallen. Eingelöste Kanalpunkte und Subs warten, bis sie dran sind. Der Notstopp verwirft auch alles Wartende, Punkte gibst du bei Twitch zurück.</p>
       </div>
     </section>
 
@@ -606,7 +606,7 @@
       <details><summary>Meine Miene wird nicht oder falsch erkannt</summary><p>Oben unter „Stimmungen und Tasten“ bei „Stimmung am Gesicht erkennen“ gibt es eine Anleitung mit Live-Balken. Meistens hilft neu kalibrieren mit entspanntem Gesicht. Zeigt die Figur das falsche Bild, ordne ihre Zustände dort neu zu.</p></details>
       <details><summary>Hände werden schlecht erkannt</summary><p>Setz dich etwas weiter weg, sorg für Licht von vorn und halte die Hände nicht übereinander oder vors Gesicht. Die Tiefe wird nur geschätzt, weil es eine einzelne Kamera ist.</p></details>
       <details><summary>Es ruckelt</summary><p>Oben bei „Leistung“ auf „Sparsam“ stellen, Hände ausschalten, andere Programme schließen oder ein kleineres Modell nehmen. <kbd>D</kbd> im Avatar-Fenster zeigt die Bilder pro Sekunde.</p></details>
-      <details><summary>Was passiert mit Kamerabild und Ton?</summary><p>Beides wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates. Meldest du dich bei Twitch an, liest die App dort Chat und Kanalpunkte mit.</p></details>
+      <details><summary>Was passiert mit Kamerabild und Ton?</summary><p>Beides wird nur in deinem Browser ausgewertet und weder gespeichert noch verschickt. Aus dem Internet werden nur Programmteile geladen: 3D-Bibliothek, Erkennungsmodelle und Updates. Meldest du dich bei Twitch an, liest die App dort Chat, Kanalpunkte, Follows und Subs mit.</p></details>
     </section>
 
     <section id="update">
