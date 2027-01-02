@@ -17,7 +17,7 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "VERSIO
     VERSION = f.read().strip()
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "neu.json"), encoding="utf-8") as f:
     if json.load(f)[0]["version"] != VERSION:
-        sys.exit(f"FEHLER: In app/neu.json fehlen die Notizen für {VERSION}.")
+        sys.exit(f"ERROR: app/neu.json has no notes for {VERSION}.")
 
 
 def call(path, post=False, data=None):
@@ -36,7 +36,7 @@ def wait(check, seconds, what):
         except OSError:
             pass
         time.sleep(0.3)
-    sys.exit("FEHLER: " + what)
+    sys.exit("ERROR: " + what)
 
 
 def gone():
@@ -56,11 +56,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
             assert b"VTuber Engine" in r.read()
         models = call("/api/models")
         assert models[0]["title"], models
-        print("ok: Dashboard und Modell", flush=True)
+        print("ok: dashboard and model", flush=True)
         call("/api/settings", post=True, data={"global_keys": True})
         wait(lambda: call("/api/state")["hotkeys"]["ready"], 60, "globale Tasten antworten")
         keys = call("/api/state")["hotkeys"]
-        print("Tasten:", keys, flush=True)
+        print("keys:", keys, flush=True)
         assert not keys["error"], keys
         first = call("/api/log")["started"]
         call("/api/restart", post=True)
@@ -68,11 +68,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         subprocess.run([sys.argv[1], "--no-browser"], env=env, timeout=60, check=True)
         time.sleep(3)
         assert call("/api/state")["app"] == "3d-avatar"
-        print("ok: zweiter Doppelklick", flush=True)
+        print("ok: second double-click", flush=True)
         call("/api/quit", post=True)
         wait(gone, 15, "beendet")
         time.sleep(2)
     except BaseException:
         log = os.path.join(home, "data", "protokoll.txt")
-        print(open(log, encoding="utf-8").read() if os.path.exists(log) else "kein Protokoll")
+        print(open(log, encoding="utf-8").read() if os.path.exists(log) else "no log")
         raise

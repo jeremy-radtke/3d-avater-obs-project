@@ -1,6 +1,8 @@
 // Die eine Browser-Quelle für OBS. Zeigt 2D, 3D, beide oder keinen, je nach Dashboard.
 // Jeder Avatar ist eine eigene Seite in einem Rahmen. Was nicht zu sehen ist, wird ganz entfernt
 // und kostet damit weder Grafikleistung noch Speicher.
+import { playSounds, silence } from "./sound.js";
+
 const FADE = 400;
 const frames = {}; // Art: { el, ready, timer }
 let wanted = [];
@@ -73,6 +75,11 @@ async function sync() {
     }
   }
 }
-new EventSource("/api/events?obs=scene").onmessage = (e) => JSON.parse(e.data).sync && sync();
+new EventSource("/api/events?obs=scene").onmessage = (e) => {
+  const c = JSON.parse(e.data);
+  if (c.sync) sync();
+  if (c.sounds) playSounds(c.sounds);
+  if (c.silence) silence();
+};
 sync();
 setInterval(sync, 1000);

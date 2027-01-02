@@ -1,4 +1,6 @@
 // Verbindung zwischen Avatar-Fenster, Dashboard und lokalem Server
+import { t, lang } from "./lang.js";
+import { playSounds, silence } from "./sound.js";
 const win = Math.random().toString(36).slice(2);
 
 // Direkter Draht zwischen Dashboard und Avatar-Fenster im selben Browser, ohne Umweg über den Server
@@ -22,7 +24,7 @@ export async function post(path, data) {
     body: JSON.stringify(data || {}),
   });
   const body = await res.json();
-  if (!res.ok) throw new Error(body.error || "Unbekannter Fehler");
+  if (!res.ok) throw new Error(body.error || t("Unbekannter Fehler"));
   return body;
 }
 
@@ -34,6 +36,8 @@ export function connect(kind, tracker, onState) {
   let version = null;
   onCommand((c) => {
     if (c.reload) location.reload();
+    if (c.sounds) playSounds(c.sounds);
+    if (c.silence) silence();
     if (c.sync) sync(); // im Dashboard wurde etwas geändert
   });
   // Erst Kamera und Mikrofon abgleichen, dann zeichnen lassen
@@ -65,6 +69,7 @@ export function connect(kind, tracker, onState) {
       // Nach einem Update mit den neuen Dateien weitermachen
       if (version && version !== state.version) return location.reload();
       version = state.version;
+      if (!OBS && state.settings.lang !== lang) return location.reload(); // im Dashboard umgestellt, die Kamera startet von selbst wieder
       if (before === changes) apply(state);
     } catch {
       // Server beendet oder startet neu, das Bild läuft einfach weiter

@@ -30,21 +30,25 @@ DATA = ROOT / "data"  # eigene Modelle und Einstellungen, bleibt bei Updates erh
 USER_MODELS = DATA / "models"
 FIGURES = DATA / "figuren"  # eigene 2D-Figuren, je ein Ordner mit Bildern
 SLEEP = DATA / "afk"  # Schlafbilder für 3D-Modelle und den Comic-Kopf, bei eigenen Figuren liegt es im Figurordner
-ITEMS = DATA / "gegenstaende"  # Hüte, Brillen, Tassen: PNG, WebP oder GLB
+ITEMS = DATA / "gegenstaende"  # Hüte, Brillen, Tassen: Bilder, GIFs, GLB und Töne
+SCENES = DATA / "szenen.json"
+SOUNDS = (".mp3", ".wav", ".ogg", ".m4a")
 THUMBS = DATA / "thumbs"  # Vorschaubilder, die im Browser aus den Modellen gerendert wurden
 MOODS = ("neutral", "happy", "angry", "sad", "relaxed", "surprised", "tired", "wink", "skeptical", "shocked")
 EXTRA = tuple(f"x{n}" for n in range(1, 21))  # weitere Zustände eigener 2D-Figuren, ohne feste Bedeutung
 STATES = MOODS + EXTRA
 FACE_MOODS = ("happy", "angry", "sad", "surprised")  # erkennt app/emotion.js am Gesicht
+MAX_ITEMS = 20  # pro Avatar
+MAX_SCENES = 30
 EMOTES = ("wave", "cheer", "dance", "bow", "jump")
-ACTIONS = [f"mood:{m}" for m in STATES] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk", "mute"] + [f"item:{n}" for n in range(1, 11)] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
+ACTIONS = [f"mood:{m}" for m in STATES] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk", "mute"] + [f"item:{n}" for n in range(1, MAX_ITEMS + 1)] + [f"scene:{n}" for n in range(1, 11)] + ["silence"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
 REACT = ("mouth", "head", "hands", "moods", "emotes")  # worauf ein Avatar in OBS reagiert
 # Ohne weitere Tasten, damit es nichts mit Buchstaben und Textfeldern zu tun bekommt
 KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
 DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
                 **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9", "afk": "8", "mute": "7"}
 # Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
-OWN = ("afk_over", "keys", "global_keys", "modifier", "calibration", "neutral_face", "cam_device", "mic_device", "power")
+OWN = ("lang", "afk_over", "keys", "global_keys", "modifier", "calibration", "neutral_face", "cam_device", "mic_device", "power", "sound_out")
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
 SLOTS = ("normal", "mouth", "blink", "both", "rig", "afk",  # rig: bewegte Ebenen aus PNGTuber Plus
          *(f"mood_{m}{end}" for m in STATES[1:] for end in ("", "_mouth", "_blink", "_both")))
@@ -75,7 +79,8 @@ MAX_RIG = 100 * 1024 * 1024
 MAX_FRAMES = 300  # pro Animation, app/veado.js hat dieselben Grenzen
 MAX_FRAME_PIXELS = 300_000_000  # Breite mal Höhe mal Bilder
 RESTART = 42
-DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait",
+LANGS = ("de", "en")
+DEFAULTS = {"lang": "de", "model": "builtin/test.vrm", "figure": "builtin/comic", "background": "dark", "hands": False, "zoom": 1.0, "view": "portrait",
             # Mund und Eingabe
             "camera": True, "mouth": "camera", "mic": 0.7,
             # gewählte Geräte als {"id", "label"}, leer heißt Standard des Systems
@@ -94,6 +99,8 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "afk_over": [],
             # Gegenstände, jeder gehört zu einem Avatar. n ist die Nummer für Taste und Stream Deck.
             "items": [],
+            # Wo Töne laufen: in der OBS-Quelle oder im Avatar-Fenster
+            "sound_out": "obs",
             # Aussehen der 2D-Hände pro Figur: {"style", "color"}
             "hand_looks": {},
             # Ruhehaltung: Drehen, Nicken, Neigen, Blick seitlich, Blick hoch
@@ -104,6 +111,7 @@ DEFAULTS = {"model": "builtin/test.vrm", "figure": "builtin/comic", "background"
             "keys": DEFAULT_KEYS, "global_keys": False, "modifier": "ctrl+shift"}
 RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2), "afk_after": (10, 600), "mood_sense": (0, 1)}
 
+settings = {"lang": "de"}  # echte Werte kommen beim Start
 lock = threading.RLock()
 figure_lock = threading.RLock()
 update_lock = threading.Lock()
@@ -116,6 +124,7 @@ started = time.time()
 exit_code = 0
 httpd = None
 update_info = {"latest": None, "error": None, "notes": []}
+scenes = None  # wird beim ersten Zugriff geladen
 listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
 mood = "neutral"  # von Hand gewählt, hat Vorrang
 face_mood = "neutral"  # am Gesicht erkannt
@@ -130,7 +139,47 @@ class UserError(Exception):
     """Fehler, dessen Text direkt angezeigt werden darf."""
 
 
+# ---------- Sprache ----------
+# Deutsch steht im Code, app/en.json enthält die Übersetzungen. Fehlt eine, bleibt der deutsche Text.
+
+words_cache = {}
+
+
+def words():
+    if settings.get("lang") != "en":
+        return {}
+    if not words_cache:
+        try:
+            words_cache.update(json.loads((APP / "en.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            pass
+    return words_cache
+
+
+patterns = []
+
+
+def tr(text):
+    """Übersetzt fertige Sätze. Solche mit eingesetzten Werten erkennt ein Muster, zum Beispiel „Modell entfernt: {0}“."""
+    known = words()
+    if not known or not isinstance(text, str):
+        return text
+    if text in known:
+        return known[text]
+    if not patterns:
+        for de, en in known.items():
+            if "{0}" in de and re.search(r"[A-Za-zÄÖÜäöü]{3}", de):
+                patterns.append((re.compile(re.sub(r"\\\{\d\\\}", "(.+?)", re.escape(de)), re.S), [int(n) for n in re.findall(r"\{(\d)\}", de)], en))
+    for pattern, order, en in patterns:
+        found = pattern.fullmatch(text)
+        if found:
+            values = dict(zip(order, found.groups()))
+            return re.sub(r"\{(\d)\}", lambda m: values.get(int(m[1]), ""), en)
+    return text
+
+
 def log(text):
+    text = tr(text)
     line = f"{time.strftime('%H:%M:%S')}  {text}"
     log_lines.append(line)
     if plain_output:
@@ -157,13 +206,15 @@ def clean_settings(s):
         out["model"] = s["model"]
     if isinstance(s.get("figure"), str) and figure_dir(s["figure"]):
         out["figure"] = s["figure"]
+    if s.get("lang") in LANGS:
+        out["lang"] = s["lang"]
     if s.get("background") in ("dark", "green", "magenta"):
         out["background"] = s["background"]
     if s.get("view") in ("portrait", "full"):
         out["view"] = s["view"]
     if s.get("mouth") in ("camera", "mic", "both"):
         out["mouth"] = s["mouth"]
-    for key, allowed in (("show", ("2d", "3d", "both", "none")), ("front", ("2d", "3d")), ("power", ("low", "normal", "high"))):
+    for key, allowed in (("show", ("2d", "3d", "both", "none")), ("front", ("2d", "3d")), ("power", ("low", "normal", "high")), ("sound_out", ("obs", "window"))):
         if s.get(key) in allowed:
             out[key] = s[key]
     for key in ("react_3d", "react_2d"):
@@ -227,7 +278,7 @@ def item_path(file):
     return path if path.is_file() else None
 
 
-ITEM_RANGES = {"x": (-6, 6, 0), "y": (-6, 6, 0), "z": (-6, 6, 0), "size": (0.05, 6, 0.5), "rx": (-180, 180, 0), "ry": (-180, 180, 0), "rz": (-180, 180, 0)}
+ITEM_RANGES = {"x": (-6, 6, 0), "y": (-6, 6, 0), "z": (-6, 6, 0), "size": (0.05, 12, 0.5), "volume": (0, 1, 0.7), "rx": (-180, 180, 0), "ry": (-180, 180, 0), "rz": (-180, 180, 0)}
 
 
 def clean_items(given):
@@ -237,31 +288,184 @@ def clean_items(given):
             continue
         n, avatar = i.get("n"), i["avatar"]
         is_3d = bool(model_path(avatar))
-        if n not in range(1, 11) or isinstance(n, bool) or (avatar, n) in used or not item_path(i["file"]):
+        if n not in range(1, MAX_ITEMS + 1) or isinstance(n, bool) or (avatar, n) in used or not item_path(i["file"]):
             continue
         if not is_3d and (i["file"].lower().endswith(".glb") or not (avatar == DEFAULTS["figure"] or figure_dir(avatar))):
             continue
         used.add((avatar, n))
         item = {"n": int(n), "file": i["file"], "avatar": avatar, "name": str(i.get("name") or "")[:40]}
-        item["anchor"] = i.get("anchor") if i.get("anchor") in ("head", "chest", "left", "right") else "head"
+        item["anchor"] = i.get("anchor") if i.get("anchor") in ("head", "chest", "left", "right", "stage") else "head"
         for key, (low, high, normal) in ITEM_RANGES.items():
             v = i.get(key, normal)
             ok = isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
             item[key] = round(min(high, max(low, float(v))), 3) if ok else normal
-        item.update(on=i.get("on") is not False, follow=i.get("follow") is not False, behind=i.get("behind") is True, front=i.get("front") is True)
+        item.update(on=i.get("on") is not False, follow=i.get("follow") is not False, behind=i.get("behind") is True, front=i.get("front") is True,
+                    pixel=i.get("pixel") is not False, auto=i.get("auto") is True)
+        # Wann zuletzt ausgelöst, in Millisekunden. Nur für Effekte und Töne, die einmal laufen.
+        play = i.get("play")
+        item["play"] = play if isinstance(play, int) and not isinstance(play, bool) and 0 < play < 1e14 else 0
+        sound = i["file"] if is_sound(i["file"]) else i.get("sound")
+        item["sound"] = sound if isinstance(sound, str) and is_sound(sound) and item_path(sound) else ""
         out.append(item)
     return out
 
 
+def is_sound(file):
+    return file.lower().endswith(SOUNDS)
+
+
+def plays_once(file):
+    """Töne, Explosion und Konfetti laufen einmal ab, statt ein- und ausgeschaltet zu werden."""
+    return is_sound(file) or (file.endswith(".fx") and effect_info(item_path(file)).get("once") is True)
+
+
+def effect_info(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
 def toggle_item(n):
-    """Schaltet Gegenstand n der gerade gewählten Avatare um."""
+    """Schaltet Gegenstand n der gerade gewählten Avatare um oder spielt ihn ab."""
     with lock:
-        mine = [i for i in settings["items"] if i["n"] == n and i["avatar"] in (settings["model"], settings["figure"])]
+        before = settings["items"]
+        mine = [i for i in before if i["n"] == n and i["avatar"] in (settings["model"], settings["figure"])]
         if not mine:
             raise UserError(f"Gegenstand {n} gibt es bei diesem Avatar nicht.")
-        on = not any(i["on"] for i in mine)
-        write_settings({"items": [{**i, "on": on} if i in mine else i for i in settings["items"]]})
+        on = not any(i["on"] for i in mine if not plays_once(i["file"]))
+        write_settings({"items": [i if i not in mine else {**i, "on": True, "play": now_ms()} if plays_once(i["file"]) else {**i, "on": on} for i in before]})
+        sounds = play_sounds(before)
     broadcast({"sync": True})
+    return sounds
+
+
+def play_sounds(before):
+    """Startet und stoppt Töne nach einer Änderung an den Gegenständen. Gibt zurück, was keine offene Seite abspielen kann."""
+    old = {(i["avatar"], i["n"]): i for i in before}
+    new = {(i["avatar"], i["n"]): i for i in settings["items"] if i["avatar"] in (settings["model"], settings["figure"])}
+    out = []
+    for key, was in old.items():
+        i = new.get(key)
+        if was["sound"] and was["on"] and not (i and i["on"] and i["sound"] == was["sound"]):
+            out.append({"key": "|".join(map(str, key)), "stop": True})
+    for key, i in new.items():
+        was = old.get(key)
+        if not i["on"] or not i["sound"]:
+            continue
+        if plays_once(i["file"]):
+            # Nur ein frischer Auslöser zählt, nicht der aus einem alten Profil
+            start = i["play"] != (was or {}).get("play") and abs(now_ms() - i["play"]) < 3000
+        else:
+            start = not was or not was["on"] or was["sound"] != i["sound"]
+        if start:
+            out.append({"key": "|".join(map(str, key)), "file": i["sound"], "volume": i["volume"]})
+    if not out:
+        return []
+    # Genau eine Seite spielt ab, sonst hört man alles doppelt
+    roles = ("obs", "window") if settings["sound_out"] == "obs" else ("window", "obs")
+    for role in roles:
+        player = next((x for x in reversed(listeners) if x.role == role), None)
+        if player:
+            player.put(json.dumps({"sounds": out}).encode())
+            return []
+    return out
+
+
+# ---------- Szenen ----------
+# Wie in OBS: Eine Szene ist immer aktiv und merkt sich jede Änderung an den Gegenständen von selbst.
+# Den aktuellen Stand der aktiven Szene enthält settings["items"], in die Datei kommt er beim Wechseln.
+
+def read_scenes():
+    try:
+        saved = json.loads(SCENES.read_text(encoding="utf-8"))
+        found = [{"n": s["n"], "name": str(s["name"])[:40], "items": s["items"]} for s in saved["list"]
+                 if s["n"] in range(1, MAX_SCENES + 1) and isinstance(s["items"], list)]
+        active = saved["active"]
+    except (OSError, ValueError, KeyError, TypeError):
+        found, active = [], 1
+    found = found or [{"n": 1, "name": "Standard", "items": []}]
+    return {"active": active if any(s["n"] == active for s in found) else found[0]["n"], "list": found}
+
+
+def scene_names():
+    global scenes
+    with lock:
+        if scenes is None:
+            scenes = read_scenes()
+        return {"scenes": [{"n": s["n"], "name": tr("Standard") if s["name"] == "Standard" else s["name"]} for s in scenes["list"]], "scene": scenes["active"]}
+
+
+def keep_scene():
+    """Schreibt den aktuellen Stand in die aktive Szene."""
+    scene_names()
+    next(s for s in scenes["list"] if s["n"] == scenes["active"])["items"] = settings["items"]
+
+
+def add_scene(name, items):
+    n = next((n for n in range(1, MAX_SCENES + 1) if all(s["n"] != n for s in scenes["list"])), None)
+    if not n:
+        raise UserError("Mehr als 30 Szenen gehen nicht.")
+    scenes["list"].append({"n": n, "name": name.strip()[:40] or tr("Szene ") + str(n), "items": items})
+    return n
+
+
+def show_scene(n):
+    """Macht Szene n zur aktiven und gibt Töne zurück, die keine offene Seite abspielen kann."""
+    with lock:
+        scene = next((s for s in scenes["list"] if s["n"] == n), None)
+        if not scene:
+            raise UserError("Diese Szene gibt es nicht.")
+        before = settings["items"]
+        items = [dict(i) for i in scene["items"] if isinstance(i, dict)]
+        # Die Szene kennt den gewählten Avatar noch nicht: Gegenstände vom letzten gleicher Art übernehmen
+        for avatar in (settings["model"], settings["figure"]):
+            three = avatar == settings["model"]
+            if any(i.get("avatar") == avatar for i in items):
+                continue
+            others = [i["avatar"] for i in items if isinstance(i.get("avatar"), str) and bool(model_path(i["avatar"])) == three]
+            if others:
+                items += [{**i, "avatar": avatar} for i in items if i.get("avatar") == others[-1]]
+        for i in items:
+            if i.get("auto") and plays_once(str(i.get("file"))):
+                i["play"] = now_ms()
+        scenes["active"] = n
+        write_settings({"items": items})
+        sounds = play_sounds(before)
+        save_json(SCENES, scenes)
+    broadcast({"sync": True})
+    return sounds
+
+
+def change_scene(data):
+    """Szenen anlegen, kopieren, umbenennen, löschen und wechseln."""
+    what, n = data.get("do"), data.get("n")
+    with lock:
+        keep_scene()
+        scene = next((s for s in scenes["list"] if s["n"] == n), None)
+        if what in ("new", "copy"):
+            n = add_scene(str(data.get("name") or ""), list(settings["items"]) if what == "copy" else [])
+        elif not scene:
+            raise UserError("Diese Szene gibt es nicht.")
+        elif what == "rename":
+            scene["name"] = str(data.get("name") or "").strip()[:40] or scene["name"]
+            save_json(SCENES, scenes)
+            return []
+        elif what == "delete":
+            if len(scenes["list"]) < 2:
+                raise UserError("Die letzte Szene bleibt.")
+            scenes["list"].remove(scene)
+            if scenes["active"] != n:
+                save_json(SCENES, scenes)
+                return []
+            n = scenes["list"][0]["n"]
+        elif what != "use":
+            raise UserError("Ungültige Anfrage.")
+        return show_scene(n)
 
 
 def check_glb(path):
@@ -278,12 +482,18 @@ def check_glb(path):
         raise UserError("Zu der Datei gehören weitere Dateien. Exportier alles zusammen als eine GLB-Datei.")
 
 
+TITLES = {"muenze": "Münze", "ba_dum_tss": "Ba dum tss", "traurig": "Traurige Posaune"}
+
+
 def list_items():
     out = []
     for kind, base in (("builtin", APP / "items"), ("user", ITEMS)):
         for p in sorted(base.iterdir()) if base.is_dir() else []:
-            if p.suffix.lower() in (".png", ".webp", ".glb", ".svg") and not p.name.startswith("."):
-                out.append({"file": f"{kind}/{p.name}", "title": p.stem.capitalize() if kind == "builtin" else p.stem, "glb": p.suffix.lower() == ".glb", "builtin": kind == "builtin"})
+            if p.suffix.lower() in (".png", ".webp", ".gif", ".glb", ".svg", ".fx", *SOUNDS) and not p.name.startswith("."):
+                file = f"{kind}/{p.name}"
+                title = effect_info(p).get("title") if p.suffix == ".fx" else TITLES.get(p.stem)
+                out.append({"file": file, "title": tr(title or p.stem.capitalize()) if kind == "builtin" else p.stem, "builtin": kind == "builtin",
+                            "glb": p.suffix.lower() == ".glb", "fx": p.suffix == ".fx", "sound": is_sound(file), "once": plays_once(file)})
     return out
 
 
@@ -316,7 +526,8 @@ def read_profiles():
 # ---------- Befehle und Live-Verbindung ----------
 
 class Listener:
-    def __init__(self, obs, kind=None):
+    def __init__(self, obs, kind=None, role=None):
+        self.role = role  # "obs" oder "window": kann Töne abspielen
         self.obs = obs  # bekommt Bewegungen
         self.kind = kind  # "2d", "3d" oder "scene" für die gemeinsame Quelle
         self.ready = threading.Condition()
@@ -391,7 +602,11 @@ def run_action(action):
     elif kind == "afk":
         set_afk(None if afk else "manual")
     elif kind == "item":
-        toggle_item(int(name))
+        return toggle_item(int(name))
+    elif kind == "scene":
+        with lock:
+            keep_scene()
+            return show_scene(int(name))
     elif kind == "show":
         write_settings({"show": name})
         broadcast({"sync": True})
@@ -867,6 +1082,26 @@ def image_type(head):
     return None
 
 
+def item_type(body):
+    """Dateiendung und Typ eines Gegenstands nach seinem Inhalt, nicht nach seinem Namen."""
+    picture = image_type(body[:12])
+    if picture:
+        return "." + picture.split("/")[1], picture
+    if body[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif", "image/gif"
+    if body[:4] == b"glTF":
+        return ".glb", "model/gltf-binary"
+    if body[:4] == b"RIFF" and body[8:12] == b"WAVE":
+        return ".wav", "audio/wav"
+    if body[:4] == b"OggS":
+        return ".ogg", "audio/ogg"
+    if body[4:8] == b"ftyp" and body[8:11] in (b"M4A", b"M4B"):
+        return ".m4a", "audio/mp4"
+    if body[:3] == b"ID3" or (len(body) > 2 and body[0] == 0xFF and body[1] & 0xE6 == 0xE2):  # Layer III
+        return ".mp3", "audio/mpeg"
+    return None
+
+
 def animation(body):
     """Animiertes PNG oder WebP: (Bilder, Wiederholungen, Breite, Höhe), sonst None. 0 Wiederholungen heißt endlos."""
     frames = loops = width = height = 0
@@ -1026,7 +1261,8 @@ def clean_notes(raw):
             continue
         lines = [n.strip()[:MAX_NOTE_LEN] for n in notes[:MAX_NOTE_LINES] if isinstance(n, str) and n.strip()]
         if lines:
-            out.append({"version": v, "notes": lines})
+            english = [n.strip()[:MAX_NOTE_LEN] for n in (item.get("en") if isinstance(item.get("en"), list) else [])[:MAX_NOTE_LINES] if isinstance(n, str) and n.strip()]
+            out.append({"version": v, "notes": lines, **({"en": english} if english else {})})
     return out
 
 
@@ -1171,6 +1407,8 @@ class Handler(SimpleHTTPRequestHandler):
         return ok
 
     def reply(self, data, code=200):
+        if isinstance(data, dict) and isinstance(data.get("error"), str):
+            data = {**data, "error": tr(data["error"])}
         self.send_bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", code)
 
     def send_bytes(self, body, mime, code=200):
@@ -1203,6 +1441,11 @@ class Handler(SimpleHTTPRequestHandler):
         if url.path == "/api/state":
             note_window(query)
             self.reply(state())
+        elif url.path == "/api/lang.js":
+            # Vor der Seite geladen, damit beim Öffnen nicht kurz Deutsch aufblitzt
+            hide = "document.documentElement.style.visibility='hidden';" if settings["lang"] != "de" else ""
+            body = f"window.LANG={json.dumps(settings['lang'])};window.WORDS={json.dumps(words(), ensure_ascii=False)};document.documentElement.lang=window.LANG;{hide}"
+            self.send_bytes(body.encode("utf-8"), "text/javascript; charset=utf-8")
         elif url.path == "/api/models":
             self.reply(list_models())
         elif url.path == "/api/events":
@@ -1239,7 +1482,7 @@ class Handler(SimpleHTTPRequestHandler):
             path = item_path(query.get("file", ""))
             if path:
                 body = path.read_bytes()
-                self.send_bytes(body, image_type(body[:12]) or "model/gltf-binary")
+                self.send_bytes(body, (item_type(body) or ("", "application/octet-stream"))[1])
             else:
                 self.reply({"error": "Diesen Gegenstand gibt es nicht mehr."}, 404)
         elif url.path == "/api/afk-image":
@@ -1273,7 +1516,8 @@ class Handler(SimpleHTTPRequestHandler):
         keys_only = query.get("keys") == "1"
         scene = query.get("obs") == "scene"
         # Die Vorschau im Dashboard zählt nicht als OBS und bekommt keine Bewegungen
-        me = Listener(query.get("obs") in ("1", "part"), "scene" if scene else None if query.get("obs") == "preview" else query.get("kind"))
+        me = Listener(query.get("obs") in ("1", "part"), "scene" if scene else None if query.get("obs") == "preview" else query.get("kind"),
+                      "obs" if scene or query.get("obs") == "1" else "window" if not keys_only and not query.get("obs") else None)
         # Die Teile der gemeinsamen Quelle kommen und gehen beim Umschalten, das gehört nicht ins Protokoll
         source = scene or query.get("obs") == "1"
         self.close_connection = True
@@ -1302,7 +1546,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def body_json(self):
         size = int(self.headers.get("Content-Length") or 0)
-        if size > 100000:
+        if size > 500000:
             self.close_connection = True
             raise UserError("Anfrage zu groß.")
         data = json.loads(self.rfile.read(size) or b"{}")
@@ -1331,6 +1575,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/models": lambda: self.upload(parse_qs(url.query).get("name", ["modell.vrm"])[0]),
             "/api/model-thumb": self.save_thumb,
             "/api/figures": self.upload_figure,
+            "/api/scenes": self.post_scene,
             "/api/items": lambda: self.upload_item(parse_qs(url.query).get("name", ["Gegenstand"])[0]),
             "/api/afk-image": lambda: self.upload_sleep(parse_qs(url.query).get("id", [""])[0]),
             "/api/figures/import": self.import_veadomini,
@@ -1363,21 +1608,31 @@ class Handler(SimpleHTTPRequestHandler):
     def post_settings(self):
         changes = self.body_json()
         before = settings["model"]
+        items_before = settings["items"]
         keys_before = [settings[k] for k in ("keys", "global_keys", "modifier")]
         if "model" in changes and not model_path(str(changes["model"])):
             raise UserError("Dieses Modell gibt es nicht mehr.")
         if changes.get("figure", DEFAULTS["figure"]) != DEFAULTS["figure"] and not figure_dir(str(changes["figure"])):
             raise UserError("Diese Figur gibt es nicht mehr.")
         write_settings(changes)
+        if "lang" in changes:
+            patterns.clear()
+            words_cache.clear()
         if settings["model"] != before:
             log(f"Modell gewechselt: {settings['model'].split('/', 1)[1]}")
         if keys_before != [settings[k] for k in ("keys", "global_keys", "modifier")]:
             start_hotkeys()
         broadcast({"sync": True})
-        return state()
+        return {**state(), "sounds": play_sounds(items_before) if "items" in changes else []}
+
+    def post_scene(self):
+        sounds = change_scene(self.body_json())
+        broadcast({"sync": True})
+        return {**state(), "sounds": sounds}
 
     def post_command(self):
         data = self.body_json()
+        sounds = []
         if "move" in data:
             m = data["move"]
             if not (isinstance(m, list) and len(m) == 2 and all(x in (-1, 0, 1) for x in m)):
@@ -1395,8 +1650,8 @@ class Handler(SimpleHTTPRequestHandler):
             elif settings["afk_auto"] and not afk:
                 set_afk("auto")
         else:
-            run_action(str(data.get("do")))
-        return {"muted": muted, "mood": shown_mood(), "moodByHand": mood != "neutral", "afk": afk}
+            sounds = run_action(str(data.get("do"))) or []
+        return {"sounds": sounds, "muted": muted, "mood": shown_mood(), "moodByHand": mood != "neutral", "afk": afk}
 
     def post_track(self):
         size = int(self.headers.get("Content-Length") or 0)
@@ -1416,7 +1671,7 @@ class Handler(SimpleHTTPRequestHandler):
             error = data.get("error")
             failed = [k for k in data.get("failed", []) if k in KEYS]
             hotkeys.update(failed=failed, error=error if isinstance(error, str) else None, ready=True)
-        log("Globale Tasten: " + (hotkeys["error"] or (f"belegt sind {', '.join(failed)}" if failed else "aktiv")))
+        log("Globale Tasten: " + (tr(hotkeys["error"]) or (f"belegt sind {', '.join(failed)}" if failed else "aktiv")))
 
     def post_profile(self):
         """Speichert die aktuellen Einstellungen oder die aus einer Datei unter einem Namen."""
@@ -1449,6 +1704,13 @@ class Handler(SimpleHTTPRequestHandler):
             missing.append("die 2D-Figur")
         if any(isinstance(i, dict) and not item_path(str(i.get("file"))) for i in profile.get("items") or []):
             missing.append("ein Gegenstand")
+        # Die Gegenstände aus dem Profil bekommen eine eigene Szene, damit sie keine vorhandene überschreiben
+        if isinstance(profile.get("items"), list) and clean_items(profile["items"]) != settings["items"]:
+            with lock:
+                keep_scene()
+                same = next((s["n"] for s in scenes["list"] if s["name"] == name[:40]), None)
+                scenes["active"] = same or (add_scene(name, []) if len(scenes["list"]) < MAX_SCENES else scenes["active"])
+                save_json(SCENES, scenes)
         # Ältere Profile kennen noch keine Gegenstände und Hände, dann bleiben die jetzigen
         write_settings({k: v for k, v in {**DEFAULTS, "items": settings["items"], "hand_looks": settings["hand_looks"], **profile}.items() if k not in OWN})
         broadcast({"sync": True})
@@ -1561,9 +1823,9 @@ class Handler(SimpleHTTPRequestHandler):
         body = self.rfile.read(size)
         if len(body) != size:
             raise UserError("Übertragung abgebrochen.")
-        end = {"image/png": ".png", "image/webp": ".webp"}.get(image_type(body[:12])) or (".glb" if body[:4] == b"glTF" else None)
+        end = (item_type(body) or (None,))[0]
         if not end:
-            raise UserError("Bitte PNG, WebP oder GLB nehmen.")
+            raise UserError("Bitte GIF, PNG, WebP, GLB oder einen Ton als MP3, WAV, OGG oder M4A nehmen.")
         ITEMS.mkdir(parents=True, exist_ok=True)
         tmp = ITEMS / f".upload-{threading.get_ident()}"
         try:
@@ -1571,7 +1833,7 @@ class Handler(SimpleHTTPRequestHandler):
             if end == ".glb":
                 check_glb(tmp)
             with lock:
-                base = Path(safe_name(re.sub(r"\.(png|webp|glb)$", "", name, flags=re.I))).stem
+                base = Path(safe_name(re.sub(r"\.(png|webp|gif|glb|mp3|wav|ogg|m4a)$", "", name, flags=re.I))).stem
                 target, n = ITEMS / (base + end), 2
                 while target.exists():
                     target, n = ITEMS / f"{base} {n}{end}", n + 1
@@ -1790,7 +2052,7 @@ def state():
             "figureMoves": figure_moves(figure_dir(settings["figure"])) if figure_dir(settings["figure"]) else {},
             "figureFaces": figure_faces(figure_dir(settings["figure"]))[0] if figure_dir(settings["figure"]) else None,
             "sleep3d": sleep_image(settings["model"]), "sleep2d": sleep_image(settings["figure"]),
-            "previous": previous,
+            "previous": previous, **scene_names(),
             "mood": shown_mood(), "moodByHand": mood != "neutral", "faceMood": face_mood, "afk": afk, "muted": muted, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
             "obsScene": any(x.kind == "scene" for x in listeners), "obsKinds": sorted({x.kind for x in listeners if x.obs and x.kind in ("2d", "3d")}),
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
@@ -1812,23 +2074,23 @@ def draw(url):
     cols = max(40, cols)
     up = int(time.time() - started)
     cam = next((w for w in s["windows"] if w["camera"] or w["mic"]), None)
-    live = cam and " und ".join(n for n, on in (("Kamera", cam["camera"]), ("Mikrofon", cam["mic"])) if on)
-    avatar = f"{live} an, {cam['fps']} FPS" if cam else "Fenster offen, noch nicht gestartet" if s["windows"] else "kein Fenster offen"
+    live = cam and tr(" und ").join(tr(n) for n, on in (("Kamera", cam["camera"]), ("Mikrofon", cam["mic"])) if on)
+    avatar = tr(f"{live} an, {cam['fps']} FPS" if cam else "Fenster offen, noch nicht gestartet" if s["windows"] else "kein Fenster offen")
     new = update_state() if update_info["latest"] else None
     lines = [
         ("1", "VTUBER ENGINE  " + s["version"]), ("", ""),
         ("32" if cam else "", "Avatar     " + avatar),
-        ("", "Modell     " + s["settings"]["model"].split("/", 1)[1]),
+        ("", tr("Modell     " + s["settings"]["model"].split("/", 1)[1])),
         ("", "Dashboard  " + url),
-        ("", f"Läuft seit {up // 3600:02d}:{up // 60 % 60:02d}:{up % 60:02d}"),
+        ("", tr(f"Läuft seit {up // 3600:02d}:{up // 60 % 60:02d}:{up % 60:02d}")),
     ]
     if new and new["available"]:
-        lines.append(("33", f"Update     {new['latest']} ist da, im Dashboard installieren"))
+        lines.append(("33", tr(f"Update     {new['latest']} ist da, im Dashboard installieren")))
     lines += [("", ""), ("2", "-" * (cols - 1))]
     room = max(1, rows - len(lines) - 3)
     lines += [("2", x) for x in list(log_lines)[-room:]]
     lines += [("", "")] * (rows - len(lines) - 2)
-    lines.append(("7", " D  Dashboard öffnen    Q  Beenden "))
+    lines.append(("7", tr(" D  Dashboard öffnen    Q  Beenden ")))
     body = "\n".join(f"\033[{c}m{t[:cols - 1]}\033[0m\033[K" for c, t in lines)
     sys.stdout.write("\033[H" + body + "\033[J")
     sys.stdout.flush()
@@ -1912,12 +2174,12 @@ def serve():
             break
         except OSError:
             if already_running(port):
-                print(f"Läuft schon: http://127.0.0.1:{port}")
+                print(tr(f"Läuft schon: http://127.0.0.1:{port}"))
                 if open_browser:
                     webbrowser.open(f"http://127.0.0.1:{port}/")
                 return 0
     else:
-        print(f"Kein freier Port: {PORTS[0]} bis {PORTS[-1]}.")
+        print(tr(f"Kein freier Port: {PORTS[0]} bis {PORTS[-1]}."))
         return 1
     url = f"http://127.0.0.1:{httpd.server_port}/"
     log(f"Gestartet auf {url}")
@@ -1944,7 +2206,7 @@ def serve():
         httpd.shutdown()
     httpd.server_close()
     if exit_code != RESTART:
-        print("VTuber Engine ist beendet. Du kannst dieses Fenster schließen.")
+        print(tr("VTuber Engine ist beendet. Du kannst dieses Fenster schließen."))
     return exit_code
 
 

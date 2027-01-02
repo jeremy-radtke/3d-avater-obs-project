@@ -1,69 +1,81 @@
-# VTuber Engine für OBS
+# VTuber Engine for OBS
 
-Ein 3D- oder 2D-Avatar, der live deinem Gesicht, deinen Händen und deiner Stimme folgt. Läuft lokal im Browser, mit Dashboard für Modelle, Hintergrund und OBS-Anleitung. Kamerabild und Ton werden weder gespeichert noch verschickt.
+A 3D or 2D avatar that follows your face, hands and voice live. Runs locally in your browser, with a dashboard for models, background and the OBS setup. Camera picture and sound are neither stored nor sent anywhere.
 
-## Installieren
+The app speaks German and English. It starts in German, switch to English with `EN` at the top right of the dashboard.
 
-**Mac mit Apple-Chip**, einmal im Terminal:
+## Install
+
+**Mac with Apple chip**, once in the terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jeremy-radtke/vtuber-engine-project/main/install.sh | bash
 ```
 
-Danach „VTuber Engine“ wie jede andere App öffnen, zum Beispiel über Spotlight.
+Then open "VTuber Engine" like any other app, for example with Spotlight.
 
-**Windows:** [VTuber-Engine-Windows.exe](https://github.com/jeremy-radtke/vtuber-engine-project/releases/latest/download/VTuber-Engine-Windows.exe) herunterladen und doppelklicken. Die Datei ist nicht signiert, Windows warnt deshalb beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“.
+**Windows:** download [VTuber-Engine-Windows.exe](https://github.com/jeremy-radtke/vtuber-engine-project/releases/latest/download/VTuber-Engine-Windows.exe) and double-click it. The file is not signed, so Windows shows a warning on the first start: "More info", then "Run anyway".
 
-Nötig sind ein aktueller Browser, eine Webcam und Internet für die 3D- und Erkennungsbibliotheken. Python ist in der App enthalten.
+You need a current browser, a webcam and internet access for the 3D and detection libraries. Python is included in the app.
 
-**Ohne App** (Intel-Mac, Linux, Entwicklung): Repo laden und `start.command` oder `start.bat` starten, dafür ist [Python 3.9 oder neuer](https://www.python.org/downloads/) nötig. Dort zeigt ein Terminal den Zustand, `D` öffnet das Dashboard, `Q` beendet.
+**Without the app** (Intel Mac, Linux, development): download the repo and start `start.command` or `start.bat`. This needs [Python 3.9 or newer](https://www.python.org/downloads/). A terminal shows the status, `D` opens the dashboard, `Q` quits.
 
-## Benutzen
+## Use
 
-Beim Start öffnet sich das Dashboard. Dort stehen auch die Schritte für OBS und eigene Modelle. Unter „Programm“ kannst du neu starten, beenden und aktualisieren. Sind 15 Minuten lang keine Seiten mehr offen, beendet sich die App selbst.
+The dashboard opens on start. It also has the steps for OBS and for your own models. Under "Program" you can restart, quit and update. If no page has been open for 15 minutes, the app quits by itself.
 
-Eigene 3D-Modelle brauchen das Format `.vrm`, eigene 2D-Figuren ein bis vier PNG-Bilder. Avatare aus veadotube mini (`.veado`, `.veadomini` ab 1.4) und PNGTuber Plus (`.save`) lassen sich importieren. Live2D ist nicht dabei, weil der Hersteller für solche Programme eine eigene Genehmigung verlangt.
+Your own 3D models need the `.vrm` format, your own 2D characters one to four PNG pictures. Avatars from veadotube mini (`.veado`, `.veadomini` from 1.4) and PNGTuber Plus (`.save`) can be imported. Live2D is not included because its maker requires a separate license for programs like this one.
 
-Der Mund folgt der Kamera, dem Mikrofon oder beidem. Beim Mikrofon erkennt er auch A, E, I, O und U. Nur mit Mikrofon geht es auch ganz ohne Kamera. Einstellungen lassen sich im Dashboard als Profil speichern und als Datei weitergeben.
+The mouth follows the camera, the microphone or both. With the microphone it also recognizes A, E, I, O and U. Microphone only works without any camera. Settings can be saved as a profile in the dashboard and shared as a file.
 
-In OBS kommt der Avatar als Browser-Quelle mit durchsichtigem Hintergrund, `http://127.0.0.1:8420/obs.html`. Ob 2D, 3D oder beide zu sehen sind, wählst du im Dashboard. Die früheren Adressen `3d.html?obs=1` und `2d.html?obs=1` gehen weiter. Die Seite hat keine Kamera, sie zeichnet die Bewegungen aus dem Avatar-Fenster nach. Breite und Höhe der Quelle wie die Szene einstellen, den Platz des Avatars wählst du im Dashboard.
+In OBS the avatar is a browser source with a transparent background, `http://127.0.0.1:8420/obs.html`. You choose in the dashboard whether 2D, 3D or both are shown. The earlier addresses `3d.html?obs=1` and `2d.html?obs=1` still work. This page has no camera, it redraws the movements from the avatar window. Set width and height of the source to match your scene, the avatar's position is chosen in the dashboard.
 
-Tasten im Avatar-Fenster: `F1` bis `F10` Stimmungen, `9` kalibrieren, `8` AFK, `7` Mund stumm, `G` Greenscreen, `H` Hände, `V` Kamerabild, `D` Messwerte. Nur in 3D: `F` ganzer Körper, Pfeiltasten laufen, `Shift` rennen, `1` bis `5` Emotes, `0` zur Mitte. Stimmungen und Emotes sind im Dashboard umbelegbar und gehen mit Zusatztaste auch in Spielen. Dafür ist die App ab Version 1.4.0 nötig, ein Update über den Knopf reicht nicht.
+Items on the avatar can be pictures, GIFs, GLB models, built-in effects (fire, smoke, explosion, confetti and more) and sounds. Like in OBS, you build scenes from them and switch between scenes with a click, a key or a Stream Deck.
 
-Für Stream Deck und Ähnliches: `http://127.0.0.1:8420/do/mood/happy`, `/do/emote/wave`, `/do/calibrate`, `/do/afk`, `/do/mute`, `/do/item/1`.
+Keys in the avatar window: `F1` to `F10` moods, `9` calibrate, `8` AFK, `7` mute mouth, `G` green screen, `H` hands, `V` camera picture, `D` readings. 3D only: `F` full body, arrow keys walk, `Shift` run, `1` to `5` emotes, `0` back to the center. Moods and emotes can be reassigned in the dashboard and also work inside games with a modifier key. That needs the app from version 1.4.0 on, updating with the button is not enough.
 
-## Update veröffentlichen
+For Stream Deck and similar: `http://127.0.0.1:8420/do/mood/happy`, `/do/emote/wave`, `/do/calibrate`, `/do/afk`, `/do/mute`, `/do/item/1`, `/do/scene/1`, `/do/silence`.
 
-1. Änderungen machen und die Zahl in `VERSION` erhöhen, zum Beispiel `1.0.0` auf `1.1.0`. Oben in `app/neu.json` die Neuerungen dazu eintragen, sonst bricht der Build ab.
-2. Auf `main` committen und pushen.
+## Publish an update
 
-GitHub baut daraus automatisch Mac-App und EXE, testet beide und legt sie unter „Releases“ ab. Installierte Versionen zeigen das Update im Dashboard an, GitHub braucht dafür manchmal ein paar Minuten. Ohne neue Zahl in `VERSION` gibt es keinen Hinweis. Eigene Modelle und Einstellungen liegen in `data/` und bleiben erhalten. Die vorige Version liegt danach in `data/backup`. Der Ordner ist `~/Library/Application Support/3D-Avatar` auf dem Mac und `%LOCALAPPDATA%\3D-Avatar` unter Windows.
+1. Make your changes and raise the number in `VERSION`, for example from `1.0.0` to `1.1.0`. Add what's new at the top of `app/neu.json`, in German and under `en` in English. Without an entry the build stops.
+2. Commit to `main` and push.
 
-In einem Git-Ordner ist der Update-Knopf aus, dort `git pull` benutzen.
+GitHub then builds the Mac app and the EXE, tests both and puts them under "Releases". Installed versions show the update in the dashboard, sometimes GitHub needs a few minutes for that. Without a new number in `VERSION` there is no notice. Your own models and settings are in `data/` and are kept. The previous version is in `data/backup` afterwards. The folder is `~/Library/Application Support/3D-Avatar` on the Mac and `%LOCALAPPDATA%\3D-Avatar` on Windows.
 
-## Dateien
+In a git folder the update button is off, use `git pull` there.
 
-- `server.py`: lokaler Webserver, Terminal-Anzeige, Updater
-- `app/index.html`, `dashboard.js`, `dashboard.css`: Dashboard
-- `app/3d.html`, `avatar3d.js`: 3D-Avatar (VRM)
-- `app/mic.js`, `vowels.js`: Mundbewegung über das Mikrofon
-- `app/motion.js`: Laufen und Emotes
-- `app/mood.js`: Stimmungen
-- `app/items2d.js`, `items3d.js`: Gegenstände am Avatar, mitgelieferte in `app/items/`
-- `app/emotion.js`: Stimmung am Gesicht erkennen
-- `app/afk.js`: AFK erkennen und schlafen
-- `app/place.js`: Platz in der OBS-Szene
-- `app/obs.html`, `obs.js`: gemeinsame OBS-Quelle, lädt 2D und 3D nach Bedarf
-- `app/power.js`: Leistungsstufen
-- `app/remote.js`: überträgt die Bewegungen an die OBS-Quelle
-- `app/arms3d.js`: Arme und Finger der 3D-Modelle
-- `app/2d.html`, `avatar2d.js`, `arms2d.js`, `figure2d.js`, `rig2d.js`: 2D-Comic, Hände und eigene Figuren
-- `app/tracking.js`, `hands.js`: Erkennung von Gesicht und Händen
-- `launcher.py`, `build/`, `.github/workflows/`: Mac-App und Windows-EXE
-- `install.sh`, `start.command`, `start.bat`: Installation und Start
+## Translations
 
-## Verwendet
+Code comments and source texts are German, `app/en.json` holds the English version of every text. To add a text, write it in German as `t("…")` or `` t`… ${value}` `` and add the English line to `app/en.json`, with `{0}`, `{1}` for the values. Plain text in the HTML only needs the line in `app/en.json`. If a translation is missing, the German text is shown.
 
-- [three.js](https://github.com/mrdoob/three.js) und [three-vrm](https://github.com/pixiv/three-vrm) (MIT), [MediaPipe](https://github.com/google-ai-edge/mediapipe) (Apache 2.0)
-- Bewegungsregeln für `.save`-Avatare nach [PNGTuber Plus](https://github.com/kaiakairos/PNGTuber-Plus) (gemeinfrei)
-- Testmodell `VRM1_Constraint_Twist_Sample`, © 2022 pixiv Inc., [VRM Public License 1.0](https://vrm.dev/licenses/1.0/)
+## Files
+
+- `server.py`: local web server, terminal view, updater
+- `app/index.html`, `dashboard.js`, `dashboard.css`: dashboard
+- `app/lang.js`, `en.json`: language switch and English texts
+- `app/3d.html`, `avatar3d.js`: 3D avatar (VRM)
+- `app/mic.js`, `vowels.js`: mouth movement from the microphone
+- `app/motion.js`: walking and emotes
+- `app/mood.js`: moods
+- `app/items2d.js`, `items3d.js`: items on the avatar, the included ones are in `app/items/`
+- `app/effects.js`: drawn effects like fire and smoke
+- `app/sound.js`: plays sounds in OBS, the avatar window or the dashboard
+- `app/emotion.js`: detect the mood from the face
+- `app/afk.js`: detect AFK and sleep
+- `app/place.js`: position in the OBS scene
+- `app/obs.html`, `obs.js`: shared OBS source, loads 2D and 3D when needed
+- `app/power.js`: performance levels
+- `app/remote.js`: sends the movements to the OBS source
+- `app/arms3d.js`: arms and fingers of the 3D models
+- `app/2d.html`, `avatar2d.js`, `arms2d.js`, `figure2d.js`, `rig2d.js`: 2D comic, hands and your own characters
+- `app/tracking.js`, `hands.js`: face and hand detection
+- `launcher.py`, `build/`, `.github/workflows/`: Mac app and Windows EXE
+- `install.sh`, `start.command`, `start.bat`: install and start
+
+## Credits
+
+- [three.js](https://github.com/mrdoob/three.js) and [three-vrm](https://github.com/pixiv/three-vrm) (MIT), [MediaPipe](https://github.com/google-ai-edge/mediapipe) (Apache 2.0)
+- Movement rules for `.save` avatars based on [PNGTuber Plus](https://github.com/kaiakairos/PNGTuber-Plus) (public domain)
+- The included effects and sounds are generated by this project and may be used freely
+- Test model `VRM1_Constraint_Twist_Sample`, © 2022 pixiv Inc., [VRM Public License 1.0](https://vrm.dev/licenses/1.0/)

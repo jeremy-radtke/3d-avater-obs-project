@@ -1,6 +1,7 @@
 // Liest Mini-Avatare aus veadotube (.veado). Format: https://veado.tube/docs/tech/file/
 // Animierte Bilder werden zu animierten PNGs.
-const BAD = "Die Datei ist beschädigt oder aus einer Version, die wir nicht kennen.";
+import { t } from "./lang.js";
+const BAD = t("Die Datei ist beschädigt oder aus einer Version, die wir nicht kennen.");
 const MAX_SIDE = 8192;
 
 function reader(bytes) {
@@ -234,7 +235,7 @@ export async function readVeado(buffer) {
     chunks.set(id, { type, data });
     if (type === "MLST") list = data;
   }
-  if (!list) throw new Error("Das ist kein Mini-Avatar. Dynamische Avatare und Szenen aus der veadotube-Vollversion gehen nicht.");
+  if (!list) throw new Error(t("Das ist kein Mini-Avatar. Dynamische Avatare und Szenen aus der veadotube-Vollversion gehen nicht."));
   const states = [];
   const cache = new Map();
   const ids = reader(list);
@@ -251,7 +252,7 @@ export async function readVeado(buffer) {
     }
     if (images.normal) states.push({ name, images });
   }
-  if (!states.length) throw new Error("In der Datei sind keine passenden Bilder.");
+  if (!states.length) throw new Error(t("In der Datei sind keine passenden Bilder."));
   const all = [...cache.values()];
   return { states, moving: all.filter((i) => i.moving).length, still: all.filter((i) => i.still).length };
 }

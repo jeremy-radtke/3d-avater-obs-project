@@ -1,3 +1,6 @@
+import { t, lang, decimal } from "./lang.js";
+import { createEffect, effectOf } from "./effects.js";
+import { playSounds, silence } from "./sound.js";
 import { post, sendCommand, onCommand, sendMove } from "./link.js";
 import { createRig, parseSave } from "./rig2d.js";
 import { readVeado, isVeado, animatedPng, MAX_FRAMES, MAX_FRAME_PIXELS } from "./veado.js";
@@ -32,7 +35,7 @@ let stopped = false;
 async function request(path, options) {
   const res = await fetch(path, options);
   const body = await res.json();
-  if (!res.ok) throw new Error(body.error || "Unbekannter Fehler");
+  if (!res.ok) throw new Error(body.error || t("Unbekannter Fehler"));
   return body;
 }
 
@@ -42,9 +45,9 @@ function say(id, text, bad = false) {
 }
 
 const POWER_NOTES = {
-  low: "Für Laptops und Spiele daneben: 30 Bilder pro Sekunde, Gesicht und Hände werden seltener ausgewertet.",
-  normal: "Bis 60 Bilder pro Sekunde. Ist OBS verbunden, zeichnet das Avatar-Fenster seltener, in OBS bleibt es flüssig.",
-  high: "Alles, was dein Rechner hergibt, mit voller Auflösung im Avatar-Fenster.",
+  low: t("Für Laptops und Spiele daneben: 30 Bilder pro Sekunde, Gesicht und Hände werden seltener ausgewertet."),
+  normal: t("Bis 60 Bilder pro Sekunde. Ist OBS verbunden, zeichnet das Avatar-Fenster seltener, in OBS bleibt es flüssig."),
+  high: t("Alles, was dein Rechner hergibt, mit voller Auflösung im Avatar-Fenster."),
 };
 
 // ---------- Zustand ----------
@@ -53,6 +56,7 @@ function show(state) {
   // Nach einem Update läuft noch die alte Seite, also einmal neu laden
   if (loadedVersion && loadedVersion !== state.version) return location.reload();
   loadedVersion = state.version;
+  if (!busy && state.settings.lang !== lang) return location.reload(); // in einem anderen Tab umgestellt
   // Direkt nach einem Update antwortet kurz noch das alte Programm, das kennt „previous“ nicht
   if (!neuChecked && "previous" in state) {
     neuChecked = true;
@@ -83,15 +87,16 @@ function show(state) {
   showAfk(state.afk);
   showMuted(state.muted);
   showSleep(state);
+  showScenes(state);
   showItems();
   showLooks();
   showKeys(state.hotkeys);
   // Schon vor Version 1.12 angelegte Quellen zeigen fest 2D oder 3D
   const oldSource = state.obs > 0 && !state.obsScene;
   $("obsState").textContent = !state.obs && !state.obsScene
-    ? "OBS ist noch nicht verbunden."
-    : oldSource ? "Deine OBS-Quelle nutzt noch die alte Adresse und läuft weiter. Zum Umschalten und für beide Avatare die neue von oben eintragen."
-    : state.windows.some((w) => w.camera || w.mic) ? "OBS ist verbunden und bekommt deine Bewegungen." : "OBS ist verbunden. Jetzt noch das Avatar-Fenster öffnen und starten.";
+    ? t("OBS ist noch nicht verbunden.")
+    : oldSource ? t("Deine OBS-Quelle nutzt noch die alte Adresse und läuft weiter. Zum Umschalten und für beide Avatare die neue von oben eintragen.")
+    : state.windows.some((w) => w.camera || w.mic) ? t("OBS ist verbunden und bekommt deine Bewegungen.") : t("OBS ist verbunden. Jetzt noch das Avatar-Fenster öffnen und starten.");
   document.querySelector(`[name=power][value="${settings.power}"]`).checked = true;
   $("powerNote").textContent = POWER_NOTES[settings.power];
   showPlace(state.obsView);
@@ -100,8 +105,8 @@ function show(state) {
   micLive = state.windows.some((w) => w.mic);
   $("live").classList.toggle("on", !!cam);
   $("live").textContent = cam
-    ? `Live, ${cam.fps} FPS${!cam.camera ? ", nur Mikrofon" : cam.face ? "" : ", kein Gesicht im Bild"}`
-    : state.windows.length ? "Fenster offen, noch nicht gestartet" : "Avatar-Fenster ist zu";
+    ? `Live, ${cam.fps} FPS${!cam.camera ? t(", nur Mikrofon") : cam.face ? "" : t(", kein Gesicht im Bild")}`
+    : state.windows.length ? t("Fenster offen, noch nicht gestartet") : t("Avatar-Fenster ist zu");
 }
 
 async function poll() {
@@ -122,22 +127,34 @@ async function poll() {
   } catch {
     wasOffline = true;
     $("offline").hidden = false;
-    $("live").textContent = "Nicht verbunden";
+    $("live").textContent = t("Nicht verbunden");
     $("live").classList.remove("on");
   }
 }
+
+// Ist weder OBS noch ein Avatar-Fenster offen, spielt das Dashboard den Ton
+const hear = (sounds) => playSounds(sounds, () => say("itemMessage", t("Der Ton lässt sich nicht abspielen."), true));
 
 async function change(changes) {
   busy++;
   try {
     const state = await post("/api/settings", changes);
+    hear(state.sounds);
     say("message", "");
     if (busy === 1) show(state);
   } catch (err) {
-    say("message", "Nicht gespeichert: " + err.message, true);
+    say("message", t("Nicht gespeichert: ") + err.message, true);
   } finally {
     busy--;
   }
+}
+
+for (const r of document.querySelectorAll("[name=lang]")) {
+  r.checked = r.value === lang;
+  r.onchange = async () => {
+    await change({ lang: r.value });
+    if (settings.lang !== lang) location.reload();
+  };
 }
 
 // ---------- Steuerung ----------
@@ -145,7 +162,7 @@ async function change(changes) {
 // Eigenes Fenster ohne Tabs, das OBS sauber aufnehmen kann
 function openAvatar(page) {
   const w = window.open(page, "avatar", "popup,width=900,height=900");
-  if (!w) return say("message", "Der Browser hat das Fenster blockiert. Bitte Pop-ups für diese Seite erlauben.", true);
+  if (!w) return say("message", t("Der Browser hat das Fenster blockiert. Bitte Pop-ups für diese Seite erlauben."), true);
   say("message", "");
   w.focus();
 }
@@ -174,7 +191,7 @@ const threshold = () => -20 - $("mic").value * 40; // wie micThreshold in tracki
 
 function showField(f) {
   const out = document.querySelector(`output[for="${f.id}"]`);
-  if (out) out.textContent = f.value === "0" && f.id !== "mic" ? "aus" : Math.round(f.value * 100) + " %";
+  if (out) out.textContent = f.value === "0" && f.id !== "mic" ? t("aus") : Math.round(f.value * 100) + " %";
   if (f.id === "mic") $("threshold").style.left = dbToPercent(threshold()) + "%";
 }
 
@@ -193,9 +210,9 @@ function showInputs() {
   if (micLive) micNoteErr = null; // Avatar-Fenster liefert den Pegel, alte Fehlermeldung ist hinfällig
   if (calibrating) { /* Text und Regler während des Einpegelns nicht überschreiben */ }
   else if (micNoteErr || calResult) say("micNote", (micNoteErr || calResult).text, (micNoteErr || calResult).bad);
-  else if (testing) say("micNote", micLive ? "Das Mikrofon läuft schon im Avatar-Fenster, dessen Pegel zählt weiter." : "Sprich rein: Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben.");
-  else if (micLive) say("micNote", "Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben.");
-  else say("micNote", "Der Pegel erscheint, sobald das Avatar-Fenster läuft und das Mikrofon erlaubt ist, oder direkt über „Mikrofon testen“.");
+  else if (testing) say("micNote", micLive ? t("Das Mikrofon läuft schon im Avatar-Fenster, dessen Pegel zählt weiter.") : t("Sprich rein: Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben."));
+  else if (micLive) say("micNote", t("Beim Reden soll der Balken über die Markierung gehen, in Ruhe darunter bleiben."));
+  else say("micNote", t("Der Pegel erscheint, sobald das Avatar-Fenster läuft und das Mikrofon erlaubt ist, oder direkt über „Mikrofon testen“."));
   if (!micLive && !testing && !calibrating) $("level").style.width = 0;
   for (const b of document.querySelectorAll("[data-preset]")) {
     const on = Object.entries(PRESETS[b.dataset.preset]).every(([k, v]) => settings[k] === v);
@@ -236,9 +253,9 @@ onCommand((c) => {
 // ---------- Mikrofon testen (eigenes Mikrofon direkt im Dashboard) ----------
 
 const MIC_ERRORS = {
-  NotAllowedError: "Mikrofon wurde nicht erlaubt. Bitte im Browser für diese Seite erlauben und nochmal auf „Mikrofon testen“ klicken.",
-  NotFoundError: "Kein Mikrofon gefunden. Ist eines angeschlossen?",
-  NotReadableError: "Das Mikrofon wird gerade von einem anderen Programm benutzt.",
+  NotAllowedError: t("Mikrofon wurde nicht erlaubt. Bitte im Browser für diese Seite erlauben und nochmal auf „Mikrofon testen“ klicken."),
+  NotFoundError: t("Kein Mikrofon gefunden. Ist eines angeschlossen?"),
+  NotReadableError: t("Das Mikrofon wird gerade von einem anderen Programm benutzt."),
 };
 MIC_ERRORS.SecurityError = MIC_ERRORS.NotAllowedError;
 MIC_ERRORS.OverconstrainedError = MIC_ERRORS.NotFoundError;
@@ -250,7 +267,7 @@ function stopMicTest() {
   clearInterval(testTick);
   testMic?.stop();
   testMic = null;
-  $("micTest").textContent = "Mikrofon testen";
+  $("micTest").textContent = t("Mikrofon testen");
   if (!micLive) setLevel(-100);
   showInputs();
 }
@@ -267,7 +284,7 @@ $("micTest").onclick = async () => {
     fillDevices(); // nach der Erlaubnis sind die Gerätenamen da
   } catch (err) {
     mic.stop(); // auch nach Fehlern immer aus
-    micNoteErr = { text: MIC_ERRORS[err?.name] || "Mikrofon startet nicht: " + (err?.message || String(err)), bad: true };
+    micNoteErr = { text: MIC_ERRORS[err?.name] || t("Mikrofon startet nicht: ") + (err?.message || String(err)), bad: true };
     showInputs();
     return;
   } finally {
@@ -277,7 +294,7 @@ $("micTest").onclick = async () => {
   testing = true;
   testDone = true;
   micNoteErr = null;
-  $("micTest").textContent = "Test stoppen";
+  $("micTest").textContent = t("Test stoppen");
   // Ohne laufendes Avatar-Fenster zeigt der Balken den Pegel des Dashboard-Mikrofons
   testTick = setInterval(() => {
     if (!testMic?.on) return stopMicTest(); // Mikrofon abgezogen
@@ -311,7 +328,7 @@ function stopCalibration() {
   cal?.mic?.stop(); // Mikrofon immer aus, auch nach Fehlern oder Abbruch
   cal = null;
   $("micCal").disabled = false;
-  $("micCal").textContent = "Einpegeln";
+  $("micCal").textContent = t("Einpegeln");
   if (!micLive) setLevel(-100);
   showInputs();
 }
@@ -332,12 +349,12 @@ function calTick() {
     if (now - cal.start >= CAL_QUIET_MS) {
       cal.phase = "talk";
       cal.start = now;
-      calSay(`Jetzt ${CAL_TALK_MS / 1000} Sekunden normal reden …`);
-    } else calSay(`Bitte ${CAL_QUIET_MS / 1000} Sekunden still sein … ${left(CAL_QUIET_MS)}`);
+      calSay(t`Jetzt ${CAL_TALK_MS / 1000} Sekunden normal reden …`);
+    } else calSay(t`Bitte ${CAL_QUIET_MS / 1000} Sekunden still sein … ${left(CAL_QUIET_MS)}`);
   } else {
     cal.talk.push(cal.mic.db);
     if (now - cal.start >= CAL_TALK_MS) return finishCalibration();
-    calSay(`Normal reden … ${left(CAL_TALK_MS)}`);
+    calSay(t`Normal reden … ${left(CAL_TALK_MS)}`);
   }
 }
 
@@ -356,16 +373,16 @@ async function finishCalibration() {
   const spread = voice - quiet;
   stopCalibration(); // Mikrofon aus, egal wie es weitergeht
   if (loud.length < Math.max(4, c.talk.length * 0.1))
-    return calDone("Beim Reden war kaum etwas zu hören. Tipp: näher ans Mikrofon oder lauter reden. Nichts gespeichert.", true);
+    return calDone(t("Beim Reden war kaum etwas zu hören. Tipp: näher ans Mikrofon oder lauter reden. Nichts gespeichert."), true);
   if (spread < 10)
-    return calDone(`Ruhe und Stimme liegen zu nah beieinander (${Math.round(spread)} dB). Tipp: näher ans Mikrofon, Lüfter aus. Nichts gespeichert.`, true);
+    return calDone(t`Ruhe und Stimme liegen zu nah beieinander (${Math.round(spread)} dB). Tipp: näher ans Mikrofon, Lüfter aus. Nichts gespeichert.`, true);
   // Schwelle mit Abstand zur Ruhe, im leisen Raum aber nah an der Stimme, sonst öffnet jedes Tippen den Mund
   const thDb = Math.max(quiet + Math.max(6, spread * 0.3), voice - 22);
   // Umkehrung von -20 - Empfindlichkeit * 40, auf 0 bis 1 begrenzt und auf den Regler-Schritt gerundet
   const sens = Math.round(Math.min(1, Math.max(0, (-20 - thDb) / 40)) * 20) / 20; // Regler-Schritt 0.05
   $("mic").value = sens;
   await change({ mic: sens });
-  calDone(`Empfindlichkeit auf ${Math.round(sens * 100)} % gesetzt (Ruhe ${Math.round(quiet)} dB, Stimme ${Math.round(voice)} dB). Der Regler bleibt von Hand änderbar.`, false);
+  calDone(t`Empfindlichkeit auf ${Math.round(sens * 100)} % gesetzt (Ruhe ${Math.round(quiet)} dB, Stimme ${Math.round(voice)} dB). Der Regler bleibt von Hand änderbar.`, false);
 }
 
 $("micCal").onclick = async () => {
@@ -379,14 +396,14 @@ $("micCal").onclick = async () => {
   } catch (err) {
     mic.stop(); // auch nach Fehlern immer aus
     $("micCal").disabled = false;
-    micNoteErr = { text: MIC_ERRORS[err?.name] || "Mikrofon startet nicht: " + (err?.message || String(err)), bad: true };
+    micNoteErr = { text: MIC_ERRORS[err?.name] || t("Mikrofon startet nicht: ") + (err?.message || String(err)), bad: true };
     showInputs();
     return;
   }
   calibrating = true;
   micNoteErr = calResult = null;
   $("micCal").disabled = false; // zweiter Klick soll abbrechen können
-  $("micCal").textContent = "Abbrechen";
+  $("micCal").textContent = t("Abbrechen");
   cal = { mic, phase: "quiet", start: performance.now(), quiet: [], talk: [], tick: 0, timer: 0 };
   cal.tick = setInterval(calTick, 100);
   cal.timer = setTimeout(() => stopCalibration(), 30000); // Sicherheit, falls ein Tick hängen bleibt
@@ -407,8 +424,8 @@ function refreshDeviceSelects() {
     // „default“ und „communications“ sind nur Zweitnamen echter Geräte
     const list = deviceList.filter((d) => d.kind === kind && d.label && !/^(|default|communications)$/.test(d.deviceId));
     const found = findDevice(list, kind, saved);
-    const options = [["", "Standard des Systems"], ...list.map((d) => [d.deviceId, d.label])];
-    if (saved?.id && !found) options.push([saved.id, (saved.label || "Gewähltes Gerät") + (list.length ? " (nicht angeschlossen)" : "")]);
+    const options = [["", t("Standard des Systems")], ...list.map((d) => [d.deviceId, d.label])];
+    if (saved?.id && !found) options.push([saved.id, (saved.label || t("Gewähltes Gerät")) + (list.length ? t(" (nicht angeschlossen)") : "")]);
     const key = JSON.stringify(options);
     if (sel.dataset.list !== key) {
       sel.dataset.list = key;
@@ -435,12 +452,12 @@ $("micDevice").onchange = (e) => pickDevice("mic_device", e.target.value);
 $("showDevices").onclick = async () => {
   $("showDevices").disabled = true;
   const denied = [];
-  for (const [type, name] of [["audio", "Mikrofon"], ["video", "Kamera"]]) {
+  for (const [type, name] of [["audio", t("Mikrofon")], ["video", t("Kamera")]]) {
     try {
       const s = await navigator.mediaDevices.getUserMedia({ [type]: true });
       s.getTracks().forEach((t) => t.stop());
     } catch (err) {
-      denied.push(name + (err?.name === "NotFoundError" ? " nicht gefunden" : " nicht erlaubt"));
+      denied.push(name + (err?.name === "NotFoundError" ? t(" nicht gefunden") : t(" nicht erlaubt")));
     }
   }
   await fillDevices();
@@ -471,14 +488,14 @@ async function loadProfiles() {
       b.textContent = name;
       li.append(
         b,
-        button("Laden", `Profil ${name} laden`, () => useProfile(name)),
-        button("Als Datei", `Profil ${name} als Datei speichern`, () => saveFile(name, data), true),
-        button("Löschen", `Profil ${name} löschen`, () => dropProfile(name), true),
+        button(t("Laden"), t`Profil ${name} laden`, () => useProfile(name)),
+        button(t("Als Datei"), t`Profil ${name} als Datei speichern`, () => saveFile(name, data), true),
+        button(t("Löschen"), t`Profil ${name} löschen`, () => dropProfile(name), true),
       );
       return li;
     }));
   } catch (err) {
-    say("profileMessage", "Profile lassen sich nicht laden: " + err.message, true);
+    say("profileMessage", t("Profile lassen sich nicht laden: ") + err.message, true);
   }
 }
 
@@ -488,10 +505,10 @@ async function useProfile(name) {
     const state = await post("/api/profiles/load", { name });
     show(state);
     say("profileMessage", state.missing.length
-      ? `„${name}“ ist geladen, aber ${state.missing.join(" und ")} fehlt auf diesem Rechner.`
-      : `„${name}“ ist geladen.`, state.missing.length > 0);
+      ? t`„${name}“ ist geladen, aber ${state.missing.map((m) => t(m)).join(t(" und "))} fehlt auf diesem Rechner.`
+      : t`„${name}“ ist geladen.`, state.missing.length > 0);
   } catch (err) {
-    say("profileMessage", "Laden hat nicht geklappt: " + err.message, true);
+    say("profileMessage", t("Laden hat nicht geklappt: ") + err.message, true);
   } finally {
     busy--;
   }
@@ -506,13 +523,13 @@ function saveFile(name, data) {
 }
 
 async function dropProfile(name) {
-  if (!confirm(`Profil „${name}“ löschen?`)) return;
+  if (!confirm(t`Profil „${name}“ löschen?`)) return;
   try {
     await request("/api/profiles?id=" + encodeURIComponent(name), { method: "DELETE", headers: { "X-Avatar": "1" } });
-    say("profileMessage", `„${name}“ ist gelöscht.`);
+    say("profileMessage", t`„${name}“ ist gelöscht.`);
     loadProfiles();
   } catch (err) {
-    say("profileMessage", "Löschen hat nicht geklappt: " + err.message, true);
+    say("profileMessage", t("Löschen hat nicht geklappt: ") + err.message, true);
   }
 }
 
@@ -520,13 +537,13 @@ $("profileForm").onsubmit = async (e) => {
   e.preventDefault();
   const name = $("profileName").value.trim();
   try {
-    if (name in (await request("/api/profiles")) && !confirm(`„${name}“ gibt es schon. Überschreiben?`)) return;
+    if (name in (await request("/api/profiles")) && !confirm(t`„${name}“ gibt es schon. Überschreiben?`)) return;
     await post("/api/profiles", { name });
     $("profileName").value = "";
-    say("profileMessage", `„${name}“ ist gespeichert.`);
+    say("profileMessage", t`„${name}“ ist gespeichert.`);
     loadProfiles();
   } catch (err) {
-    say("profileMessage", "Speichern hat nicht geklappt: " + err.message, true);
+    say("profileMessage", t("Speichern hat nicht geklappt: ") + err.message, true);
   }
 };
 $("profileImport").onclick = () => $("profileFile").click();
@@ -536,13 +553,13 @@ $("profileFile").onchange = async (e) => {
   if (!file) return;
   try {
     const data = file.size < 20000 ? JSON.parse(await file.text()) : null;
-    if (data?.app !== "3d-avatar" || typeof data.name !== "string") throw new Error("Das ist keine Profil-Datei der VTuber Engine.");
-    if (data.name in (await request("/api/profiles")) && !confirm(`„${data.name}“ gibt es schon. Überschreiben?`)) return;
+    if (data?.app !== "3d-avatar" || typeof data.name !== "string") throw new Error(t("Das ist keine Profil-Datei der VTuber Engine."));
+    if (data.name in (await request("/api/profiles")) && !confirm(t`„${data.name}“ gibt es schon. Überschreiben?`)) return;
     await post("/api/profiles", { name: data.name, settings: data.settings });
     await loadProfiles();
     await useProfile(data.name.trim());
   } catch (err) {
-    say("profileMessage", err instanceof SyntaxError ? "Das ist keine Profil-Datei der VTuber Engine." : err.message, true);
+    say("profileMessage", err instanceof SyntaxError ? t("Das ist keine Profil-Datei der VTuber Engine.") : err.message, true);
   }
 };
 
@@ -554,10 +571,10 @@ function poseSay(text, bad) {
 }
 let calibrateTimer = null;
 $("calibrate").onclick = async () => {
-  if (!$("live").classList.contains("on") || !settings.camera) return poseSay( "Erst das Avatar-Fenster mit Kamera starten.", true);
+  if (!$("live").classList.contains("on") || !settings.camera) return poseSay( t("Erst das Avatar-Fenster mit Kamera starten."), true);
   $("calibrate").disabled = true;
   for (const n of [3, 2, 1]) {
-    poseSay( `Setz dich normal hin und schau entspannt auf deinen Bildschirm … ${n}`);
+    poseSay( t`Setz dich normal hin und schau entspannt auf deinen Bildschirm … ${n}`);
     await new Promise((r) => setTimeout(r, 1000));
   }
   $("calibrate").disabled = false;
@@ -566,16 +583,18 @@ $("calibrate").onclick = async () => {
 };
 function calibrated(ok) {
   clearTimeout(calibrateTimer);
-  poseSay( ok ? "Kalibriert. Das ist jetzt deine normale Haltung und Miene." : "Dein Gesicht war nicht zu sehen, bitte nochmal.", !ok);
+  poseSay( ok ? t("Kalibriert. Das ist jetzt deine normale Haltung und Miene.") : t("Dein Gesicht war nicht zu sehen, bitte nochmal."), !ok);
 }
 $("uncalibrate").onclick = () => {
   change({ calibration: [0, 0, 0, 0, 0], neutral_face: [] });
-  poseSay("Zurückgesetzt.");
+  poseSay(t("Zurückgesetzt."));
 };
 
 // ---------- Stimmungen und Tasten ----------
 
 const act = (action) => post("/api/command", { do: action }).then((r) => {
+  hear(r.sounds);
+  if (action === "silence") silence();
   mood = r.mood;
   byHand = r.moodByHand;
   showMood();
@@ -589,15 +608,17 @@ const MOODS = [...document.querySelectorAll("[data-mood]")].map((b) => [b.datase
 const ACTIONS = [
   ...MOODS.map(([m, name]) => ["mood:" + m, name]),
   ...[...document.querySelectorAll("[data-emote]")].map((b) => ["emote:" + b.dataset.emote, b.lastChild.textContent.trim()]),
-  ["center", "Zur Mitte"],
-  ["calibrate", "Kalibrieren"],
-  ["afk", "AFK an/aus"],
-  ["mute", "Mund stumm an/aus"],
-  ...Array.from({ length: 10 }, (_, i) => ["item:" + (i + 1), "Gegenstand " + (i + 1)]),
-  ["show:3d", "OBS zeigt 3D"],
-  ["show:2d", "OBS zeigt 2D"],
-  ["show:both", "OBS zeigt beide"],
-  ["show:none", "OBS zeigt keinen"],
+  ["center", t("Zur Mitte")],
+  ["calibrate", t("Kalibrieren")],
+  ["afk", t("AFK an/aus")],
+  ["mute", t("Mund stumm an/aus")],
+  ...Array.from({ length: 20 }, (_, i) => ["item:" + (i + 1), t("Gegenstand ") + (i + 1)]),
+  ...Array.from({ length: 10 }, (_, i) => ["scene:" + (i + 1), t("Szene ") + (i + 1)]),
+  ["silence", t("Alle Töne stoppen")],
+  ["show:3d", t("OBS zeigt 3D")],
+  ["show:2d", t("OBS zeigt 2D")],
+  ["show:both", t("OBS zeigt beide")],
+  ["show:none", t("OBS zeigt keinen")],
 ];
 const DEFAULT_KEYS = Object.fromEntries([
   ...MOODS.slice(0, 10).map(([m], i) => ["mood:" + m, "F" + (i + 1)]),
@@ -611,8 +632,8 @@ const DEFAULT_KEYS = Object.fromEntries([
 function showMuted(muted) {
   $("mute").classList.toggle("primary", !!muted);
   $("mute").setAttribute("aria-pressed", !!muted);
-  $("mute").lastElementChild.textContent = muted ? "Mund wieder einschalten" : "Mund stumm schalten";
-  $("muteState").textContent = muted ? "Der Mund bleibt zu. Dein Mikrofon in OBS ist davon nicht betroffen." : "";
+  $("mute").lastElementChild.textContent = muted ? t("Mund wieder einschalten") : t("Mund stumm schalten");
+  $("muteState").textContent = muted ? t("Der Mund bleibt zu. Dein Mikrofon in OBS ist davon nicht betroffen.") : "";
 }
 $("mute").onclick = () => act("mute");
 
@@ -653,15 +674,15 @@ function renderMoods() {
     row.firstElementChild.textContent = text;
     if (!b.hidden) shown.push([m, text]);
   }
-  const who = [kinds.has("3d") && model && (model.title || model.file), kinds.has("2d") && f && f.title].filter(Boolean).map((t) => `„${t}“`).join(" und ");
-  $("moodNote").textContent = shown.length > 1 ? `Hier steht nur, was ${who || "dein Avatar"} kann.` : `${who || "Dein Avatar"} hat keine eigenen Stimmungen. Bei 2D-Figuren kannst du unter „2D-Figuren“ Bilder dafür hinzufügen.`;
-  $("linkNames").textContent = "Weitere Namen: " + [
-    ...shown.map(([m, text]) => `mood/${m}${text === moodLabel(m) ? "" : ` für ${text}`}`),
+  const who = [kinds.has("3d") && model && (model.title || model.file), kinds.has("2d") && f && f.title].filter(Boolean).map((name) => t`„${name}“`).join(t(" und "));
+  $("moodNote").textContent = shown.length > 1 ? t`Hier steht nur, was ${who || t("dein Avatar")} kann.` : t`${who || t("Dein Avatar")} hat keine eigenen Stimmungen. Bei 2D-Figuren kannst du unter „2D-Figuren“ Bilder dafür hinzufügen.`;
+  $("linkNames").textContent = t("Weitere Namen: ") + [
+    ...shown.map(([m, text]) => `mood/${m}${text === moodLabel(m) ? "" : t` für ${text}`}`),
     ...ACTIONS.filter(([a]) => !/^(mood|item):/.test(a)).map(([a]) => a.replace(":", "/")),
-    "item/1 bis item/10",
+    t("item/1 bis item/10"),
   ].join(", ");
   $("askBox").hidden = !png?.ask;
-  if (png?.ask) $("askText").textContent = `Bei „${png.title}“ ist nicht klar, welches Bild zu welcher Miene gehört. Ordne sie einmal zu, damit die Erkennung das richtige zeigt.`;
+  if (png?.ask) $("askText").textContent = t`Bei „${png.title}“ ist nicht klar, welches Bild zu welcher Miene gehört. Ordne sie einmal zu, damit die Erkennung das richtige zeigt.`;
   $("assignRow").hidden = !png || png.ask || !statesOf(png).length;
   for (const li of document.querySelectorAll("[data-face]")) {
     const m = li.dataset.face;
@@ -671,7 +692,7 @@ function renderMoods() {
     const img = li.querySelector(".result img");
     img.hidden = !src;
     if (src && img.getAttribute("src") !== src) img.src = src;
-    li.querySelector(".result span").textContent = !png ? "" : to ? `Zeigt „${stateLabel(png, to)}“` : only3d ? "Nur im 3D-Avatar zu sehen" : "Zeigt bei dieser Figur nichts";
+    li.querySelector(".result span").textContent = !png ? "" : to ? t`Zeigt „${stateLabel(png, to)}“` : only3d ? t("Nur im 3D-Avatar zu sehen") : t("Zeigt bei dieser Figur nichts");
   }
 }
 for (const b of document.querySelectorAll("[data-mood]")) {
@@ -708,7 +729,7 @@ function openFaces(id) {
   const f = figures.find((x) => x.id === id);
   if (!f) return;
   faceTarget = id;
-  $("faceTitle").textContent = `Mienen für „${f.title}“`;
+  $("faceTitle").textContent = t`Mienen für „${f.title}“`;
   $("faceRows").replaceChildren(...Object.keys(f.faces).map((face) => {
     const set = document.createElement("fieldset");
     set.append(Object.assign(document.createElement("legend"), { textContent: moodLabel(face) }));
@@ -717,7 +738,7 @@ function openFaces(id) {
       const input = Object.assign(document.createElement("input"), { type: "radio", name: face, value: m, checked: (f.faces[face] || "") === m });
       const box = document.createElement("span");
       if (m) box.append(Object.assign(new Image(), { src: f.images["mood_" + m], alt: "" }), Object.assign(document.createElement("small"), { textContent: stateLabel(f, m) }));
-      else box.textContent = "nichts";
+      else box.textContent = t("nichts");
       label.append(input, box);
       set.append(label);
     }
@@ -733,7 +754,7 @@ async function saveFaces(id, faces) {
     if ($("faceDialog").open) $("faceDialog").close();
     await loadFigures();
   } catch (err) {
-    say($("faceDialog").open ? "faceError" : "message", "Hat nicht geklappt: " + err.message, true);
+    say($("faceDialog").open ? "faceError" : "message", t("Hat nicht geklappt: ") + err.message, true);
   }
 }
 const NO_FACES = { happy: null, angry: null, sad: null, surprised: null };
@@ -763,9 +784,9 @@ function showAutoMood(state) {
   document.querySelector("output[for=mood_sense]").textContent = Math.round($("mood_sense").value * 100) + " %";
   const name = (m) => MOODS.find(([k]) => k === m)?.[1];
   const live = state.windows.some((w) => w.camera);
-  $("autoState").textContent = !settings.camera || !live ? "Braucht ein offenes Avatar-Fenster mit Kamera."
-    : byHand ? `„${name(mood)}“ ist von Hand gewählt und bleibt, bis du auf Neutral gehst.`
-    : `Gerade erkannt: ${name(state.faceMood)}.${settings.neutral_face.length ? "" : " Noch nicht kalibriert, das ist der wichtigste Schritt in der Anleitung."}`;
+  $("autoState").textContent = !settings.camera || !live ? t("Braucht ein offenes Avatar-Fenster mit Kamera.")
+    : byHand ? t`„${name(mood)}“ ist von Hand gewählt und bleibt, bis du auf Neutral gehst.`
+    : t`Gerade erkannt: ${name(state.faceMood)}.${settings.neutral_face.length ? "" : t(" Noch nicht kalibriert, das ist der wichtigste Schritt in der Anleitung.")}`;
   if (Date.now() - facesAt > 1500) showFaces(null);
 }
 $("auto_mood").onchange = (e) => change({ auto_mood: e.target.checked });
@@ -778,8 +799,8 @@ let sleepTarget = null;
 let sleepRate = 6; // Bilder pro Sekunde für Serien
 function showSleep(state) {
   const rows = [];
-  if (kinds.has("3d")) rows.push(["3D-Avatar", settings.model, state.sleep3d]);
-  if (kinds.has("2d")) rows.push([`2D: ${figureNow()?.title || "Figur"}`, settings.figure, state.sleep2d]);
+  if (kinds.has("3d")) rows.push([t("3D-Avatar"), settings.model, state.sleep3d]);
+  if (kinds.has("2d")) rows.push([`2D: ${figureNow()?.title || t("Figur")}`, settings.figure, state.sleep2d]);
   const key = JSON.stringify(rows);
   if (key === sleepKey) return; // nicht jede Sekunde neu bauen, sonst verliert man den Fokus
   sleepKey = key;
@@ -788,18 +809,18 @@ function showSleep(state) {
     const pic = Object.assign(document.createElement("span"), { className: "pic" });
     if (image) pic.append(Object.assign(new Image(), { src: image.url, alt: "" }));
     else pic.textContent = "–";
-    const pick = button(image ? "Ersetzen" : "Bild oder Serie wählen", `${title}: Schlafbild wählen`, () => {
+    const pick = button(image ? t("Ersetzen") : t("Bild oder Serie wählen"), t`${title}: Schlafbild wählen`, () => {
       sleepTarget = id;
       $("sleepFile").click();
     });
     li.append(pic, Object.assign(document.createElement("b"), { textContent: title }), pick);
     if (image) {
       const mode = document.createElement("select");
-      mode.setAttribute("aria-label", `${title}: Wie das Bild erscheint`);
-      mode.append(new Option("statt des Avatars", ""), new Option("über dem Avatar", "1"));
+      mode.setAttribute("aria-label", t`${title}: Wie das Bild erscheint`);
+      mode.append(new Option(t("statt des Avatars"), ""), new Option(t("über dem Avatar"), "1"));
       mode.value = image.over ? "1" : "";
       mode.onchange = () => change({ afk_over: [...settings.afk_over.filter((i) => i !== id), ...(mode.value ? [id] : [])] });
-      li.append(mode, button("Entfernen", `${title}: Schlafbild entfernen`, () => sleepRequest(id, { method: "DELETE" }, "Schlafbild entfernt."), true));
+      li.append(mode, button(t("Entfernen"), t`${title}: Schlafbild entfernen`, () => sleepRequest(id, { method: "DELETE" }, t("Schlafbild entfernt.")), true));
     }
     return li;
   }));
@@ -811,7 +832,7 @@ async function sleepRequest(id, options, done) {
     await loadFigures();
     poll();
   } catch (err) {
-    say("sleepMessage", "Hat nicht geklappt: " + err.message, true);
+    say("sleepMessage", t("Hat nicht geklappt: ") + err.message, true);
   }
 }
 // Mehrere Einzelbilder zu einem animierten PNG verbinden, alle auf die Größe des ersten
@@ -819,7 +840,7 @@ async function seriesOf(files) {
   const list = [...files].sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true }));
   const first = await createImageBitmap(list[0]);
   const { width: w, height: h } = first;
-  if (list.length > MAX_FRAMES || list.length * w * h > MAX_FRAME_PIXELS) throw new Error(`Das sind zu viele Bilder für diese Größe. Höchstens ${Math.min(MAX_FRAMES, Math.floor(MAX_FRAME_PIXELS / (w * h)))}.`);
+  if (list.length > MAX_FRAMES || list.length * w * h > MAX_FRAME_PIXELS) throw new Error(t`Das sind zu viele Bilder für diese Größe. Höchstens ${Math.min(MAX_FRAMES, Math.floor(MAX_FRAME_PIXELS / (w * h)))}.`);
   const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });
   const ctx = canvas.getContext("2d");
   const pngs = [];
@@ -836,37 +857,37 @@ async function seriesOf(files) {
 }
 $("sleepRate").oninput = (e) => {
   sleepRate = Number(e.target.value);
-  document.querySelector("output[for=sleepRate]").textContent = `${sleepRate} ${sleepRate === 1 ? "Bild" : "Bilder"} pro Sekunde`;
+  document.querySelector("output[for=sleepRate]").textContent = t`${sleepRate} ${sleepRate === 1 ? t("Bild") : t("Bilder")} pro Sekunde`;
 };
 $("sleepFile").onchange = async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
   if (!files.length) return;
   const wrong = files.find((f) => !/^image\/(png|webp)$/.test(f.type));
-  if (wrong) return say("sleepMessage", `„${wrong.name}“ ist kein PNG oder WebP.`, true);
+  if (wrong) return say("sleepMessage", t`„${wrong.name}“ ist kein PNG oder WebP.`, true);
   const id = sleepTarget;
-  say("sleepMessage", "Wird gespeichert …");
+  say("sleepMessage", t("Wird gespeichert …"));
   try {
     const body = files.length > 1 ? await seriesOf(files) : files[0];
-    if (body.size > 20 * 1024 * 1024) throw new Error("Zusammen sind das mehr als 20 MB. Nimm weniger oder kleinere Bilder.");
-    await sleepRequest(id, { method: "POST", body }, files.length > 1 ? `Serie aus ${files.length} Bildern gespeichert. Mit „Schlafen legen“ kannst du sie ansehen.` : "Gespeichert. Mit „Schlafen legen“ kannst du es ansehen.");
+    if (body.size > 20 * 1024 * 1024) throw new Error(t("Zusammen sind das mehr als 20 MB. Nimm weniger oder kleinere Bilder."));
+    await sleepRequest(id, { method: "POST", body }, files.length > 1 ? t`Serie aus ${files.length} Bildern gespeichert. Mit „Schlafen legen“ kannst du sie ansehen.` : t("Gespeichert. Mit „Schlafen legen“ kannst du es ansehen."));
   } catch (err) {
-    say("sleepMessage", "Hat nicht geklappt: " + err.message, true);
+    say("sleepMessage", t("Hat nicht geklappt: ") + err.message, true);
   }
 };
 
-const seconds = (s) => (s < 60 ? `${s} Sekunden` : `${String(Math.round((s / 60) * 10) / 10).replace(".", ",")} ${s === 60 ? "Minute" : "Minuten"}`);
+const seconds = (s) => (s < 60 ? t`${s} Sekunden` : `${decimal(Math.round((s / 60) * 10) / 10)} ${s === 60 ? t("Minute") : t("Minuten")}`);
 function showAfk(afk) {
   $("afk").classList.toggle("primary", !!afk);
-  $("afk").lastElementChild.textContent = afk ? "Aufwecken" : "Schlafen legen";
+  $("afk").lastElementChild.textContent = afk ? t("Aufwecken") : t("Schlafen legen");
   const ears = settings.mouth !== "camera";
   $("afkState").textContent = !afk ? ""
-    : afk === "auto" ? "Schläft, weil niemand da ist."
-    : ears || settings.camera ? "Schläft, bis du redest oder aufweckst." : "Schläft, bis du aufweckst.";
+    : afk === "auto" ? t("Schläft, weil niemand da ist.")
+    : ears || settings.camera ? t("Schläft, bis du redest oder aufweckst.") : t("Schläft, bis du aufweckst.");
   $("afk_auto").checked = settings.afk_auto;
-  $("afkHow").textContent = ears && settings.camera ? "Wenn weder Gesicht noch Stimme da sind. Wacht auf, sobald eins davon zurück ist."
-    : ears ? "Ohne Kamera zählt nur deine Stimme. Wacht auf, sobald du redest."
-    : "Wenn kein Gesicht im Bild ist. Wacht auf, sobald du zurück bist.";
+  $("afkHow").textContent = ears && settings.camera ? t("Wenn weder Gesicht noch Stimme da sind. Wacht auf, sobald eins davon zurück ist.")
+    : ears ? t("Ohne Kamera zählt nur deine Stimme. Wacht auf, sobald du redest.")
+    : t("Wenn kein Gesicht im Bild ist. Wacht auf, sobald du zurück bist.");
   $("afkAfter").hidden = !settings.afk_auto;
   if (!$("afk_after").matches(":active")) $("afk_after").value = settings.afk_after;
   showAfter();
@@ -886,7 +907,7 @@ $("keys").replaceChildren(...ACTIONS.map(([action, name]) => {
   const label = document.createElement("label");
   const select = document.createElement("select");
   select.dataset.action = action;
-  select.append(new Option("keine", ""), ...KEYS.map((k) => new Option(k, k)));
+  select.append(new Option(t("keine"), ""), ...KEYS.map((k) => new Option(k, k)));
   select.onchange = () => {
     const keys = { ...settings.keys };
     // Ist die Taste schon vergeben, tauschen die beiden
@@ -899,7 +920,7 @@ $("keys").replaceChildren(...ACTIONS.map(([action, name]) => {
   label.append(Object.assign(document.createElement("span"), { textContent: name }), select);
   return label;
 }));
-$("links").replaceChildren(...["mood:happy", "emote:wave", "afk", "show:both"].map((a) => {
+$("links").replaceChildren(...["mood:happy", "emote:wave", "afk", "show:both", "item:1", "scene:1"].map((a) => {
   const li = document.createElement("li");
   const code = document.createElement("code");
   code.textContent = `${location.origin}/do/${a.replace(":", "/")}`;
@@ -919,16 +940,16 @@ function showKeys(hotkeys) {
   $("modifier").value = settings.modifier;
   const combo = $("modifier").selectedOptions[0].textContent;
   const example = settings.keys["mood:happy"] || Object.values(settings.keys).find(Boolean) || "F2";
-  if (hotkeys.error) say("hotkeyNote", hotkeys.error, true);
-  else if (!hotkeys.ready) say("hotkeyNote", "Wird eingerichtet …");
-  else if (hotkeys.failed.length) say("hotkeyNote", `Diese Tasten belegt schon ein anderes Programm: ${hotkeys.failed.join(", ")}. Nimm eine andere Zusatztaste oder ändere sie unten.`, true);
-  else say("hotkeyNote", `Aktiv. Im Spiel zum Beispiel ${combo} + ${example}. Im Avatar-Fenster reicht ${example}.`);
+  if (hotkeys.error) say("hotkeyNote", t(hotkeys.error), true);
+  else if (!hotkeys.ready) say("hotkeyNote", t("Wird eingerichtet …"));
+  else if (hotkeys.failed.length) say("hotkeyNote", t`Diese Tasten belegt schon ein anderes Programm: ${hotkeys.failed.join(", ")}. Nimm eine andere Zusatztaste oder ändere sie unten.`, true);
+  else say("hotkeyNote", t`Aktiv. Im Spiel zum Beispiel ${combo} + ${example}. Im Avatar-Fenster reicht ${example}.`);
 }
 
 // ---------- Laufen und Emotes ----------
 
 function ready() {
-  say("moveMessage", has3d ? "" : "Erst oben den 3D-Avatar öffnen oder in OBS zeigen.", !has3d);
+  say("moveMessage", has3d ? "" : t("Erst oben den 3D-Avatar öffnen oder in OBS zeigen."), !has3d);
   return has3d;
 }
 document.querySelectorAll("[data-emote]").forEach((b) => (b.onclick = () => ready() && act("emote:" + b.dataset.emote)));
@@ -960,12 +981,12 @@ document.querySelectorAll("[data-move]").forEach((b) => {
 
 $("reloadAvatar").onclick = () => {
   sendCommand({ reload: true });
-  say("appMessage", "Das Avatar-Fenster lädt neu.");
+  say("appMessage", t("Das Avatar-Fenster lädt neu."));
 };
 
 $("restart").onclick = async () => {
   $("restart").disabled = true;
-  say("appMessage", "Startet neu …");
+  say("appMessage", t("Startet neu …"));
   try {
     const { started } = await request("/api/log");
     await post("/api/restart");
@@ -975,29 +996,29 @@ $("restart").onclick = async () => {
       const log = await request("/api/log").catch(() => null);
       if (log && log.started !== started) {
         sendCommand({ reload: true });
-        return say("appMessage", "Läuft wieder.");
+        return say("appMessage", t("Läuft wieder."));
       }
     }
-    say("appMessage", "Das dauert ungewöhnlich lange. Bitte die VTuber Engine per Doppelklick öffnen.", true);
+    say("appMessage", t("Das dauert ungewöhnlich lange. Bitte die VTuber Engine per Doppelklick öffnen."), true);
   } catch (err) {
-    say("appMessage", "Neustart hat nicht geklappt: " + err.message, true);
+    say("appMessage", t("Neustart hat nicht geklappt: ") + err.message, true);
   } finally {
     $("restart").disabled = false;
   }
 };
 
 $("quit").onclick = async () => {
-  if (!confirm("VTuber Engine beenden?")) return;
+  if (!confirm(t("VTuber Engine beenden?"))) return;
   try {
     await post("/api/quit");
     stopped = true;
-    $("offline").textContent = "Die VTuber Engine ist beendet. Zum Starten wieder doppelklicken und diese Seite neu laden.";
+    $("offline").textContent = t("Die VTuber Engine ist beendet. Zum Starten wieder doppelklicken und diese Seite neu laden.");
     $("offline").hidden = false;
-    $("live").textContent = "Beendet";
+    $("live").textContent = t("Beendet");
     $("live").classList.remove("on");
     scrollTo(0, 0);
   } catch (err) {
-    say("appMessage", "Beenden hat nicht geklappt: " + err.message, true);
+    say("appMessage", t("Beenden hat nicht geklappt: ") + err.message, true);
   }
 };
 
@@ -1024,7 +1045,7 @@ function renderPreview() {
   const ph = $("previewPh");
   const win2d = windows.some((w) => w.kind === "2d");
   let src = null;
-  let name = "Dein Avatar";
+  let name = t("Dein Avatar");
   let fig = false;
   if (win2d && settings.figure) {
     const f = [COMIC, ...figures].find((x) => x.id === settings.figure);
@@ -1072,27 +1093,27 @@ function renderModels() {
       q(".ph").textContent = title(m);
     }
     const mb = (m.size / 1e6).toFixed(0) + " MB";
-    q(".meta").textContent = m.error ? m.error : [m.author && "von " + m.author, "VRM " + m.vrm, mb].filter(Boolean).join(", ");
+    q(".meta").textContent = m.error ? t(m.error) : [m.author && t("von ") + m.author, "VRM " + m.vrm, mb].filter(Boolean).join(", ");
     if (!m.error) {
       for (const [ok, yes, no] of [
-        [m.blink, "Zwinkern", "Zwinkern"],
-        [m.mouth, "Mund", "Mund"],
-        [m.fingers, "Finger", "Finger"],
+        [m.blink, t("Zwinkern"), t("Zwinkern")],
+        [m.mouth, t("Mund"), t("Mund")],
+        [m.fingers, t("Finger"), t("Finger")],
       ]) {
         const c = document.createElement("li");
         c.textContent = ok ? yes : no;
         c.className = ok ? "" : "no";
-        if (!ok) c.title = "Kann dieses Modell nicht";
+        if (!ok) c.title = t("Kann dieses Modell nicht");
         q(".can").append(c);
       }
-      q(".license").textContent = "Laut Datei nutzbar " + m.use + (m.commercial ? ", auch kommerziell" : ", nicht kommerziell") + (m.credit ? ", Namensnennung nötig" : "") + ".";
+      q(".license").textContent = t("Laut Datei nutzbar ") + t(m.use) + (m.commercial ? t(", auch kommerziell") : t(", nicht kommerziell")) + (m.credit ? t(", Namensnennung nötig") : "") + ".";
     }
-    q(".use").textContent = on ? "Ausgewählt" : "Verwenden";
+    q(".use").textContent = on ? t("Ausgewählt") : t("Verwenden");
     q(".use").disabled = on || !!m.error;
-    q(".use").setAttribute("aria-label", `${title(m)} ${on ? "ist ausgewählt" : "verwenden"}`);
+    q(".use").setAttribute("aria-label", `${title(m)} ${on ? t("ist ausgewählt") : t("verwenden")}`);
     q(".use").onclick = () => change({ model: m.id });
     q(".remove").hidden = m.builtin;
-    q(".remove").setAttribute("aria-label", title(m) + " entfernen");
+    q(".remove").setAttribute("aria-label", title(m) + t(" entfernen"));
     q(".remove").onclick = () => remove(m);
     return li;
   }));
@@ -1106,7 +1127,7 @@ async function loadModels() {
     renderMoods();
     ensureThumbs();
   } catch (err) {
-    say("modelMessage", "Modelle lassen sich nicht laden: " + err.message, true);
+    say("modelMessage", t("Modelle lassen sich nicht laden: ") + err.message, true);
   }
 }
 
@@ -1177,7 +1198,7 @@ async function renderThumb(m) {
   loader.register((parser) => new VRMLoaderPlugin(parser));
   const gltf = await new Promise((res, rej) => loader.load(modelUrl(m), res, undefined, rej));
   const v = gltf.userData.vrm;
-  if (!v) throw new Error("kein VRM-Avatar");
+  if (!v) throw new Error(t("kein VRM-Avatar"));
   VRMUtils.rotateVRM0(v); // VRM 0.x schaut sonst in die falsche Richtung
   const flip = v.meta?.metaVersion === "0" ? -1 : 1;
   // Arme aus der T-Pose senken
@@ -1207,7 +1228,7 @@ async function renderThumb(m) {
     const mid = box.getCenter(new THREE.Vector3());
     const fov = 25;
     const dist = (Math.max(size.x, size.y) * 1.1) / (2 * Math.tan((fov * Math.PI) / 360)) + size.z / 2;
-    if (!(dist > 0 && dist < 1e4)) throw new Error("Modell ohne sichtbare Form");
+    if (!(dist > 0 && dist < 1e4)) throw new Error(t("Modell ohne sichtbare Form"));
     const camera = new THREE.PerspectiveCamera(fov, 1, dist / 100, dist * 3);
     camera.position.set(mid.x, mid.y, mid.z + dist);
     camera.lookAt(mid);
@@ -1223,35 +1244,35 @@ async function renderThumb(m) {
     renderer?.dispose();
     renderer?.forceContextLoss();
   }
-  if (!blob) throw new Error("kein Bild entstanden");
+  if (!blob) throw new Error(t("kein Bild entstanden"));
   await request("/api/model-thumb?id=" + encodeURIComponent(m.id), { method: "POST", headers: { "X-Avatar": "1" }, body: blob });
 }
 
 async function remove(m) {
-  if (!confirm(`„${title(m)}“ von diesem Rechner löschen?`)) return;
+  if (!confirm(t`„${title(m)}“ von diesem Rechner löschen?`)) return;
   try {
     await request("/api/models?id=" + encodeURIComponent(m.id), { method: "DELETE", headers: { "X-Avatar": "1" } });
-    say("modelMessage", `„${title(m)}“ ist gelöscht.`);
+    say("modelMessage", t`„${title(m)}“ ist gelöscht.`);
     await loadModels();
     poll();
   } catch (err) {
-    say("modelMessage", "Löschen hat nicht geklappt: " + err.message, true);
+    say("modelMessage", t("Löschen hat nicht geklappt: ") + err.message, true);
   }
 }
 
 async function upload(file) {
   if (!file) return;
-  if (!/\.vrm$/i.test(file.name)) return say("modelMessage", "Bitte eine .vrm-Datei nehmen, andere Formate gehen nicht.", true);
-  if (file.size > 300 * 1024 * 1024) return say("modelMessage", "Die Datei ist größer als 300 MB.", true);
+  if (!/\.vrm$/i.test(file.name)) return say("modelMessage", t("Bitte eine .vrm-Datei nehmen, andere Formate gehen nicht."), true);
+  if (file.size > 300 * 1024 * 1024) return say("modelMessage", t("Die Datei ist größer als 300 MB."), true);
   $("addModel").disabled = true;
-  say("modelMessage", `„${file.name}“ wird hinzugefügt …`);
+  say("modelMessage", t`„${file.name}“ wird hinzugefügt …`);
   try {
     const { id } = await request("/api/models?name=" + encodeURIComponent(file.name), { method: "POST", headers: { "X-Avatar": "1" }, body: file });
     await loadModels();
     await change({ model: id });
-    say("modelMessage", `„${file.name}“ ist da und ausgewählt.`);
+    say("modelMessage", t`„${file.name}“ ist da und ausgewählt.`);
   } catch (err) {
-    say("modelMessage", "Hinzufügen hat nicht geklappt: " + err.message, true);
+    say("modelMessage", t("Hinzufügen hat nicht geklappt: ") + err.message, true);
   } finally {
     $("addModel").disabled = false;
   }
@@ -1259,7 +1280,7 @@ async function upload(file) {
 
 // ---------- 2D-Figuren ----------
 
-const COMIC = { id: "builtin/comic", title: "Comic-Kopf", images: { normal: "comic.svg" }, builtin: true };
+const COMIC = { id: "builtin/comic", title: t("Comic-Kopf"), images: { normal: "comic.svg" }, builtin: true };
 
 function renderFigures() {
   $("figures").replaceChildren(...[COMIC, ...figures].map((f) => {
@@ -1276,21 +1297,21 @@ function renderFigures() {
     const n = Object.keys(f.images).filter((k) => k !== "rig" && k !== "afk" && !k.startsWith("mood_")).length;
     const moods = MOODS.filter(([m]) => f.images["mood_" + m]).length;
     q(".meta").textContent = f.builtin
-      ? "Folgt Mund, Augen, Brauen und Kopf genau."
-      : f.images.rig ? "Bewegte Ebenen aus PNGTuber Plus."
-      : n === 1 ? "1 Bild, bewegt sich nur als Ganzes." : n + " Bilder, wechselt bei Mund und Augen.";
-    if (Object.values(f.images).some((u) => u.includes("&anim="))) q(".meta").textContent += " Animiert.";
-    if (f.images.afk) q(".meta").textContent += " Mit AFK-Bild.";
-    if (moods) q(".meta").textContent += moods === 1 ? " Dazu 1 Stimmung." : ` Dazu ${moods} Stimmungen.`;
+      ? t("Folgt Mund, Augen, Brauen und Kopf genau.")
+      : f.images.rig ? t("Bewegte Ebenen aus PNGTuber Plus.")
+      : n === 1 ? t("1 Bild, bewegt sich nur als Ganzes.") : n + t(" Bilder, wechselt bei Mund und Augen.");
+    if (Object.values(f.images).some((u) => u.includes("&anim="))) q(".meta").textContent += t(" Animiert.");
+    if (f.images.afk) q(".meta").textContent += t(" Mit AFK-Bild.");
+    if (moods) q(".meta").textContent += moods === 1 ? t(" Dazu 1 Stimmung.") : t` Dazu ${moods} Stimmungen.`;
     q(".moods").hidden = !!(f.builtin || f.images.rig);
-    q(".moods").setAttribute("aria-label", `Bilder für Stimmungen von ${f.title}`);
+    q(".moods").setAttribute("aria-label", t`Bilder für Stimmungen von ${f.title}`);
     q(".moods").onclick = () => openMoods(f.id);
-    q(".use").textContent = on ? "Ausgewählt" : "Verwenden";
+    q(".use").textContent = on ? t("Ausgewählt") : t("Verwenden");
     q(".use").disabled = on;
-    q(".use").setAttribute("aria-label", `${f.title} ${on ? "ist ausgewählt" : "verwenden"}`);
+    q(".use").setAttribute("aria-label", `${f.title} ${on ? t("ist ausgewählt") : t("verwenden")}`);
     q(".use").onclick = () => change({ figure: f.id });
     q(".remove").hidden = !!f.builtin;
-    q(".remove").setAttribute("aria-label", f.title + " entfernen");
+    q(".remove").setAttribute("aria-label", f.title + t(" entfernen"));
     q(".remove").onclick = () => removeFigure(f);
     return li;
   }));
@@ -1304,7 +1325,7 @@ async function loadFigures() {
     renderMoods();
     showLooks();
   } catch (err) {
-    say("figureMessage", "2D-Figuren lassen sich nicht laden: " + err.message, true);
+    say("figureMessage", t("2D-Figuren lassen sich nicht laden: ") + err.message, true);
   }
 }
 
@@ -1327,14 +1348,14 @@ function openMoods(id) {
     b.textContent = label;
     head.append(b);
     if (m !== "afk" && filled(m)) {
-      const input = Object.assign(document.createElement("input"), { value: names[m] || "", placeholder: "Eigener Name", maxLength: 40 });
-      input.setAttribute("aria-label", `${label}: eigener Name`);
+      const input = Object.assign(document.createElement("input"), { value: names[m] || "", placeholder: t("Eigener Name"), maxLength: 40 });
+      input.setAttribute("aria-label", t`${label}: eigener Name`);
       input.onchange = () => stateRequest(id, { mood: m, name: input.value });
       const select = document.createElement("select");
       select.dataset.state = m;
-      select.setAttribute("aria-label", `${label}: Bilder einer anderen Stimmung zuordnen`);
+      select.setAttribute("aria-label", t`${label}: Bilder einer anderen Stimmung zuordnen`);
       select.append(...MOODS.filter(([other]) => filled(other) || !other.startsWith("x") || other === nextFree).map(([other, text]) => {
-        const o = new Option(other === m ? "Verschieben nach …" : text + (filled(other) ? " (tauschen)" : ""), other);
+        const o = new Option(other === m ? t("Verschieben nach …") : text + (filled(other) ? t(" (tauschen)") : ""), other);
         // Neutral darf nie leer werden, dafür braucht der andere Zustand ein Bild mit geschlossenem Mund
         o.disabled = (m === "neutral" && other !== m && !f.images[slotOf(other, "")]) || (other === "neutral" && !f.images[slotOf(m, "")]);
         return o;
@@ -1347,11 +1368,11 @@ function openMoods(id) {
       };
       head.append(input, select, movesOf(f, m));
     }
-    li.append(head, ...(m === "afk" ? [["", "Schläft"]] : [["", "Mund zu"], ["_mouth", "Mund offen"]]).map(([end, text]) => {
+    li.append(head, ...(m === "afk" ? [["", t("Schläft")]] : [["", t("Mund zu")], ["_mouth", t("Mund offen")]]).map(([end, text]) => {
       const slot = slotOf(m, end);
       const cell = document.createElement("div");
       const url = f.images[slot];
-      const pick = button(url ? "" : "+", `${label}, ${text}: Bild wählen`, () => {
+      const pick = button(url ? "" : "+", t`${label}, ${text}: Bild wählen`, () => {
         moodTarget = { id, slot };
         $("moodFile").click();
       });
@@ -1360,16 +1381,16 @@ function openMoods(id) {
       const small = document.createElement("small");
       small.textContent = text;
       cell.append(pick, small);
-      if (url && m !== "neutral") cell.append(button("Entfernen", `${label}, ${text} entfernen`, () => moodRequest({ id, slot }, { method: "DELETE" }), true));
+      if (url && m !== "neutral") cell.append(button(t("Entfernen"), t`${label}, ${text} entfernen`, () => moodRequest({ id, slot }, { method: "DELETE" }), true));
       return cell;
     }));
     return li;
   };
-  $("moodTitle").textContent = `Stimmungen für „${f.title}“`;
+  $("moodTitle").textContent = t`Stimmungen für „${f.title}“`;
   $("moodList").replaceChildren(...MOODS.filter(([m]) => filled(m) || added.has(m)).map(row), row(["afk", "AFK"]));
   const free = MOODS.filter(([m]) => !filled(m) && !added.has(m) && (!m.startsWith("x") || m === nextFree));
   $("moodAdd").hidden = !free.length;
-  $("moodAddSelect").replaceChildren(new Option("Platz wählen …", ""), ...free.map(([m, text]) => new Option(text, m)));
+  $("moodAddSelect").replaceChildren(new Option(t("Platz wählen …"), ""), ...free.map(([m, text]) => new Option(text, m)));
   $("moodAddSelect").onchange = (e) => {
     added.add(e.target.value);
     openMoods(id);
@@ -1380,7 +1401,7 @@ function openMoods(id) {
   }
 }
 // Bewegung eines Zustands: wie die Figur oder eigene Werte
-const MOVE_NAMES = [["bounce", "Hüpfen beim Reden", 2], ["sway", "Schwingen beim Reden", 2], ["shake", "Zittern", 1], ["float", "Schweben", 1]];
+const MOVE_NAMES = [["bounce", t("Hüpfen beim Reden"), 2], ["sway", t("Schwingen beim Reden"), 2], ["shake", t("Zittern"), 1], ["float", t("Schweben"), 1]];
 const movesOpen = new Set(); // bleibt beim Neuzeichnen offen
 function movesOf(f, m) {
   const box = document.createElement("details");
@@ -1390,7 +1411,7 @@ function movesOf(f, m) {
   box.ontoggle = () => movesOpen[box.open ? "add" : "delete"](m);
   const values = own || { bounce: settings.bounce, sway: settings.sway, shake: 0, float: 0 };
   const save = (moves) => stateRequest(f.id, { mood: m, moves });
-  box.append(Object.assign(document.createElement("summary"), { textContent: own ? "Eigene Bewegung" : "Bewegung: wie eingestellt" }));
+  box.append(Object.assign(document.createElement("summary"), { textContent: own ? t("Eigene Bewegung") : t("Bewegung: wie eingestellt") }));
   for (const [key, text, max] of MOVE_NAMES) {
     const label = Object.assign(document.createElement("label"), { className: "slider" });
     const out = Object.assign(document.createElement("output"), { textContent: Math.round(values[key] * 100) + " %" });
@@ -1403,7 +1424,7 @@ function movesOf(f, m) {
     label.append(title, input);
     box.append(label);
   }
-  if (own) box.append(button("Zurücksetzen", "Bewegung zurücksetzen", () => save(null), true));
+  if (own) box.append(button(t("Zurücksetzen"), t("Bewegung zurücksetzen"), () => save(null), true));
   return box;
 }
 
@@ -1412,7 +1433,7 @@ async function stateRequest(id, data) {
     await post("/api/figures/states", { id, ...data });
     say("moodError", "", true);
   } catch (err) {
-    say("moodError", "Hat nicht geklappt: " + err.message, true);
+    say("moodError", t("Hat nicht geklappt: ") + err.message, true);
   }
   await loadFigures();
   openMoods(id);
@@ -1425,29 +1446,29 @@ async function moodRequest(target, options) {
     await loadFigures();
     openMoods(target.id);
   } catch (err) {
-    say("moodError", "Hat nicht geklappt: " + err.message, true);
+    say("moodError", t("Hat nicht geklappt: ") + err.message, true);
   }
 }
 $("moodFile").onchange = (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
-  if (!/^image\/(png|webp)$/.test(file.type)) return say("moodError", `„${file.name}“ ist kein PNG oder WebP.`, true);
-  if (file.size > 20 * 1024 * 1024) return say("moodError", `„${file.name}“ ist größer als 20 MB.`, true);
+  if (!/^image\/(png|webp)$/.test(file.type)) return say("moodError", t`„${file.name}“ ist kein PNG oder WebP.`, true);
+  if (file.size > 20 * 1024 * 1024) return say("moodError", t`„${file.name}“ ist größer als 20 MB.`, true);
   moodRequest(moodTarget, { method: "POST", body: file });
 };
 $("moodClose").onclick = () => $("moodDialog").close();
 $("moodDialog").onclose = () => (added = new Set());
 
 async function removeFigure(f) {
-  if (!confirm(`„${f.title}“ von diesem Rechner löschen?`)) return;
+  if (!confirm(t`„${f.title}“ von diesem Rechner löschen?`)) return;
   try {
     await request("/api/figures?id=" + encodeURIComponent(f.id), { method: "DELETE", headers: { "X-Avatar": "1" } });
-    say("figureMessage", `„${f.title}“ ist gelöscht.`);
+    say("figureMessage", t`„${f.title}“ ist gelöscht.`);
     await loadFigures();
     poll();
   } catch (err) {
-    say("figureMessage", "Löschen hat nicht geklappt: " + err.message, true);
+    say("figureMessage", t("Löschen hat nicht geklappt: ") + err.message, true);
   }
 }
 
@@ -1455,9 +1476,9 @@ async function importFigure(file) {
   if (!file) return;
   const name = file.name.replace(/\.[^.]+$/, "");
   const headers = { "X-Avatar": "1" };
-  if (file.size > 100 * 1024 * 1024) return say("figureMessage", "Die Datei ist größer als 100 MB.", true);
+  if (file.size > 100 * 1024 * 1024) return say("figureMessage", t("Die Datei ist größer als 100 MB."), true);
   $("importFigure").disabled = true;
-  say("figureMessage", `„${file.name}“ wird importiert …`);
+  say("figureMessage", t`„${file.name}“ wird importiert …`);
   let id = null;
   try {
     let states = {};
@@ -1478,12 +1499,12 @@ async function importFigure(file) {
     await loadFigures();
     await change({ figure: id });
     // Zeigen, welcher Zustand auf welcher Stimmung gelandet ist
-    const extra = MOODS.slice(1).filter(([m]) => m in states).map(([m]) => `„${states[m]}“${settings.keys["mood:" + m] ? ` (${settings.keys["mood:" + m]})` : ""}`);
-    say("figureMessage", `„${name}“ ist da und ausgewählt.` + (extra.length ? ` Zustände: ${extra.join(", ")}.` : "") + (still ? ` ${still === 1 ? "Eine Animation war" : still + " Animationen waren"} zu groß und ${still === 1 ? "steht" : "stehen"} still (höchstens 300 Bilder und 20 MB).` : "") + " Jetzt oben „2D-Avatar öffnen“.");
+    const extra = MOODS.slice(1).filter(([m]) => m in states).map(([m]) => t`„${states[m]}“${settings.keys["mood:" + m] ? ` (${settings.keys["mood:" + m]})` : ""}`);
+    say("figureMessage", t`„${name}“ ist da und ausgewählt.` + (extra.length ? t` Zustände: ${extra.join(", ")}.` : "") + (still ? t` ${still === 1 ? t("Eine Animation war") : still + t(" Animationen waren")} zu groß und ${still === 1 ? t("steht") : t("stehen")} still (höchstens 300 Bilder und 20 MB).` : "") + t(" Jetzt oben „2D-Avatar öffnen“."));
     if (figures.find((f) => f.id === id)?.ask) openFaces(id);
   } catch (err) {
     if (id) await request("/api/figures?id=" + encodeURIComponent(id), { method: "DELETE", headers }).catch(() => {});
-    say("figureMessage", "Import hat nicht geklappt: " + err.message, true);
+    say("figureMessage", t("Import hat nicht geklappt: ") + err.message, true);
   } finally {
     $("importFigure").disabled = false;
   }
@@ -1507,8 +1528,8 @@ $("figureForm").onsubmit = async (e) => {
   const files = ["normal", "mouth", "blink", "both"].map((slot) => [slot, form.get(slot)]).filter(([, f]) => f && f.size);
   const big = files.find(([, f]) => f.size > 20 * 1024 * 1024);
   const wrong = files.find(([, f]) => !/^image\/(png|webp)$/.test(f.type));
-  if (big) return say("figureError", `„${big[1].name}“ ist größer als 20 MB.`, true);
-  if (wrong) return say("figureError", `„${wrong[1].name}“ ist kein PNG oder WebP.`, true);
+  if (big) return say("figureError", t`„${big[1].name}“ ist größer als 20 MB.`, true);
+  if (wrong) return say("figureError", t`„${wrong[1].name}“ ist kein PNG oder WebP.`, true);
   $("figureSave").disabled = true;
   let id = null;
   try {
@@ -1519,11 +1540,11 @@ $("figureForm").onsubmit = async (e) => {
     $("figureDialog").close();
     await loadFigures();
     await change({ figure: id });
-    say("figureMessage", `„${name}“ ist da und ausgewählt. Jetzt oben „2D-Avatar öffnen“.`);
+    say("figureMessage", t`„${name}“ ist da und ausgewählt. Jetzt oben „2D-Avatar öffnen“.`);
   } catch (err) {
     // Halb angelegte Figur wieder entfernen
     if (id) await request("/api/figures?id=" + encodeURIComponent(id), { method: "DELETE", headers: { "X-Avatar": "1" } }).catch(() => {});
-    say("figureError", "Hat nicht geklappt: " + err.message, true);
+    say("figureError", t("Hat nicht geklappt: ") + err.message, true);
   } finally {
     $("figureSave").disabled = false;
   }
@@ -1542,7 +1563,15 @@ addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => {
   e.preventDefault();
   drag(0);
-  const file = e.dataTransfer.files[0];
+  const dropped = [...e.dataTransfer.files];
+  const file = dropped[0];
+  if (e.target.closest?.("#sachen") || (file && /\.(gif|glb|mp3|wav|ogg|m4a)$/i.test(file.name))) {
+    $("sachen").scrollIntoView({ block: "nearest" });
+    if (!file) say("itemMessage", t("Das kam ohne Datei an. Speicher das Bild erst und zieh es dann hierher."), true);
+    return (async () => {
+      for (const f of dropped) await uploadItem(f);
+    })();
+  }
   if (file && /\.(veadomini|veado|save)$/i.test(file.name)) importFigure(file);
   else upload(file);
 });
@@ -1567,7 +1596,7 @@ function renderNotes(container, entries) {
     const h = document.createElement("h3");
     h.textContent = "Version " + e.version;
     const ul = document.createElement("ul");
-    for (const n of e.notes.slice(0, 8)) {
+    for (const n of (lang === "en" && Array.isArray(e.en) ? e.en : e.notes).slice(0, 8)) {
       if (typeof n !== "string" || !n.trim()) continue;
       const li = document.createElement("li");
       li.textContent = n.slice(0, 300);
@@ -1604,7 +1633,7 @@ async function maybeShowNeu(current, previous) {
     (e) => e && typeof e.version === "string" && verAbove(e.version, last) && !verAbove(e.version, current)
   );
   if (!entries.length) return;
-  $("neuTitle").textContent = `Neu in Version ${current}`;
+  $("neuTitle").textContent = t`Neu in Version ${current}`;
   renderNotes($("neuDialogNotes"), entries);
   $("neuDialog").showModal();
 }
@@ -1614,7 +1643,7 @@ $("neuDialog").addEventListener("click", (e) => {
 
 async function checkUpdate(retry = false) {
   $("updateCheck").disabled = true;
-  $("updateText").textContent = "Suche nach Updates …";
+  $("updateText").textContent = t("Suche nach Updates …");
   try {
     const u = await request("/api/update");
     $("updateDot").hidden = !u.available;
@@ -1622,24 +1651,24 @@ async function checkUpdate(retry = false) {
     $("updateBanner").hidden = !u.available;
     const notes = Array.isArray(u.notes) ? u.notes : [];
     if (u.available) {
-      $("updateBannerTitle").textContent = `Version ${u.latest} ist da.`;
+      $("updateBannerTitle").textContent = t`Version ${u.latest} ist da.`;
       renderNotes($("updateBannerNotes"), notes);
       renderNotes($("updateNotes"), notes);
     }
     $("updateText").textContent = u.error
-      ? `Installiert ist Version ${u.current}. ${u.error}`
+      ? t`Installiert ist Version ${u.current}. ${u.error}`
       : !u.available
-        ? `Version ${u.current} ist aktuell.`
+        ? t`Version ${u.current} ist aktuell.`
         : u.git
-          ? `Version ${u.latest} ist da, du hast ${u.current}. Das hier ist ein Git-Ordner, also im Terminal „git pull“ ausführen.`
-          : `Version ${u.latest} ist da, du hast ${u.current}.`;
+          ? t`Version ${u.latest} ist da, du hast ${u.current}. Das hier ist ein Git-Ordner, also im Terminal „git pull“ ausführen.`
+          : t`Version ${u.latest} ist da, du hast ${u.current}.`;
   } catch (err) {
     if (err instanceof TypeError && !retry) {
       // Programm startet wohl gerade neu, gleich nochmal versuchen
       setTimeout(() => checkUpdate(true), 3000);
       return;
     }
-    $("updateText").textContent = "Die Suche hat nicht geklappt: " + err.message;
+    $("updateText").textContent = t("Die Suche hat nicht geklappt: ") + err.message;
   } finally {
     $("updateCheck").disabled = false;
   }
@@ -1647,10 +1676,10 @@ async function checkUpdate(retry = false) {
 $("updateCheck").onclick = () => checkUpdate();
 $("updateApply").onclick = async () => {
   $("updateApply").disabled = $("updateCheck").disabled = true;
-  $("updateText").textContent = "Update wird installiert, das dauert einen Moment …";
+  $("updateText").textContent = t("Update wird installiert, das dauert einen Moment …");
   try {
     const { version } = await post("/api/update");
-    $("updateText").textContent = `Version ${version} ist installiert. Die App startet neu …`;
+    $("updateText").textContent = t`Version ${version} ist installiert. Die App startet neu …`;
   } catch (err) {
     $("updateText").textContent = err.message;
     $("updateApply").disabled = $("updateCheck").disabled = false;
@@ -1710,8 +1739,8 @@ function drawPlace() {
   $("placeSizeOut").textContent = Math.round(size * 100) + " %";
   $("placeMirror").checked = !!mirror;
   $("sceneNote").textContent = view
-    ? `Deine OBS-Quelle ist ${w} x ${h} groß.${Math.abs(ratio - 16 / 9) > 0.05 ? " Stell sie auf die Größe deiner Szene, dann hat der Avatar überall Platz." : ""}`
-    : "Sobald die Quelle in OBS läuft, hat diese Fläche die gleiche Form.";
+    ? t`Deine OBS-Quelle ist ${w} x ${h} groß.${Math.abs(ratio - 16 / 9) > 0.05 ? t(" Stell sie auf die Größe deiner Szene, dann hat der Avatar überall Platz.") : ""}`
+    : t("Sobald die Quelle in OBS läuft, hat diese Fläche die gleiche Form.");
 }
 // ---------- Hände in 2D ----------
 
@@ -1729,7 +1758,7 @@ $("looks").replaceChildren(...LOOKS.map(([style, name]) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "50 30 220 240");
   svg.setAttribute("aria-hidden", "true");
-  box.append(svg, name);
+  box.append(svg, t(name));
   label.append(input, box);
   lookDraw[style] = createArms(svg);
   return label;
@@ -1744,7 +1773,7 @@ function showLooks() {
   if (key === looksKey) return;
   looksKey = key;
   document.querySelector(`[name=look][value="${look.style}"]`).checked = true;
-  $("lookNote").textContent = `So sehen die Hände bei „${f?.title || "deiner Figur"}“ aus. Jede Figur merkt sich ihre eigenen.${settings.hands ? "" : " Gerade sind Hände ganz oben ausgeschaltet."}`;
+  $("lookNote").textContent = t`So sehen die Hände bei „${f?.title || t("deiner Figur")}“ aus. Jede Figur merkt sich ihre eigenen.${settings.hands ? "" : t(" Gerade sind Hände ganz oben ausgeschaltet.")}`;
   const right = { t: 0, flat: SAMPLE.map(([x, y]) => ({ x: x * 1.25, y: y * 1.25 })), pts: SAMPLE.map(([, , z]) => ({ z })) };
   for (const [style, draw] of Object.entries(lookDraw)) for (let i = 0; i < 2; i++) draw({ left: null, right }, 0, 10, false, { style, color: look.color });
   showSwatches(f);
@@ -1784,7 +1813,7 @@ async function showSwatches(f) {
   }
   if (src !== swatchesFor) return;
   $("lookSwatches").replaceChildren(...[...new Set(colors)].map((c) => {
-    const b = button("", `Farbe ${c}`, () => setLook({ color: c }));
+    const b = button("", t`Farbe ${c}`, () => setLook({ color: c }));
     b.className = "swatch";
     b.style.background = c;
     return b;
@@ -1804,12 +1833,22 @@ let stageFrame = null;
 const itemAvatar = () => (itemKind === "3d" ? settings.model : settings.figure);
 const allItems = () => itemDraft || settings.items;
 const myItems = () => allItems().filter((i) => i.avatar === itemAvatar()).sort((a, b) => a.n - b.n);
+const fileInfo = (file) => shelf.find((f) => f.file === file) || {};
+// Explosionen und Konfetti bringen ihren Ton gleich mit
+const START_SOUND = { explosion: "bumm", konfetti: "tusch", puff: "plopp" };
 const titleOf = (file) => shelf.find((f) => f.file === file)?.title || file.split("/")[1];
 const nameOfItem = (i) => i.name || titleOf(i.file);
 // Startwerte, damit die Beispiele gleich richtig sitzen
 const START = {
-  "2d": { partyhut: { y: 0.47, size: 0.36 }, brille: { y: 0.07, size: 0.48 }, tasse: { x: 0.34, y: -0.34, size: 0.26, follow: false } },
-  "3d": { partyhut: { y: 1.15, size: 0.9 }, brille: { y: 0.23, z: 0.6, size: 0.75, front: true }, tasse: { anchor: "chest", x: 0.7, y: -0.1, z: 0.9, size: 0.6 } },
+  "2d": { feuer: { y: 0.5, size: 0.7, behind: true }, feuerwand: { y: -0.35, size: 1.5, follow: false }, rauch: { y: 0.55, size: 0.6, behind: true },
+    glitzer: { y: 0.1, size: 1.2 }, herzen: { y: 0.4, size: 0.8 }, aura: { y: 0.05, size: 1.7, behind: true }, regen: { y: 0.45, size: 0.9 }, schnee: { size: 1.5, follow: false },
+    explosion: { size: 1.6, follow: false }, konfetti: { y: 0.1, size: 1.8, follow: false }, puff: { size: 1.3, follow: false },
+    partyhut: { y: 0.47, size: 0.36 }, brille: { y: 0.07, size: 0.48 }, tasse: { x: 0.34, y: -0.34, size: 0.26, follow: false } },
+  "3d": {
+    feuer: { y: 1.25, z: -0.2, size: 1.7 }, feuerwand: { anchor: "stage", y: -0.6, z: 1.2, size: 4 }, rauch: { y: 1.4, size: 1.3 }, glitzer: { z: 0.9, size: 2.6 },
+    herzen: { y: 0.9, z: 0.7, size: 1.6 }, aura: { anchor: "chest", z: -0.8, size: 5 }, regen: { y: 1.5, z: 0.3, size: 2 }, schnee: { anchor: "stage", z: 1.2, size: 4 },
+    explosion: { anchor: "stage", z: 1.2, size: 4 }, konfetti: { anchor: "stage", y: 0.7, z: 1.2, size: 4.5 }, puff: { anchor: "stage", z: 1.2, size: 3 },
+    partyhut: { y: 1.15, size: 0.9 }, brille: { y: 0.23, z: 0.6, size: 0.75, front: true }, tasse: { anchor: "chest", x: 0.7, y: -0.1, z: 0.9, size: 0.6 } },
 };
 
 async function loadItems() {
@@ -1818,12 +1857,23 @@ async function loadItems() {
     itemsKey = "";
     showItems();
   } catch (err) {
-    say("itemMessage", "Gegenstände lassen sich nicht laden: " + err.message, true);
+    say("itemMessage", t("Gegenstände lassen sich nicht laden: ") + err.message, true);
   }
+}
+// Standbild eines Effekts oder Zeichen für Dateien ohne Bild
+function pictureOf(file) {
+  if (fileInfo(file).sound) return "♪";
+  if (/\.glb$/i.test(file)) return "3D";
+  if (!effectOf(file)) return null;
+  const effect = createEffect(file);
+  effect.update({ pixel: true }, true);
+  return effect.canvas;
 }
 const thumbOf = (file) => {
   const box = Object.assign(document.createElement("span"), { className: "item-thumb" });
-  if (/\.glb$/i.test(file)) box.textContent = "3D";
+  const art = pictureOf(file);
+  if (typeof art === "string") box.textContent = art;
+  else if (art) box.append(art);
   else box.append(Object.assign(new Image(), { src: itemUrl(file), alt: "" }));
   return box;
 };
@@ -1853,29 +1903,33 @@ function editItem(values, done) {
 }
 function addItem(file) {
   const used = myItems().map((i) => i.n);
-  const n = Array.from({ length: 10 }, (_, i) => i + 1).find((i) => !used.includes(i));
-  if (!n) return say("itemMessage", "Mehr als 10 Gegenstände pro Avatar gehen nicht.", true);
+  const n = Array.from({ length: 20 }, (_, i) => i + 1).find((i) => !used.includes(i));
+  if (!n) return say("itemMessage", t("Mehr als 20 Gegenstände pro Avatar gehen nicht."), true);
   const normal = itemKind === "3d" ? { y: 1, size: 0.8 } : { y: 0.3, size: 0.35 };
-  const start = START[itemKind][/^builtin\/(\w+)/.exec(file)?.[1]] || normal;
+  const builtin = /^builtin\/(\w+)/.exec(file)?.[1];
+  const start = START[itemKind][builtin] || normal;
+  const { sound, once } = fileInfo(file);
+  const tone = sound ? file : START_SOUND[builtin] ? `builtin/${START_SOUND[builtin]}.wav` : "";
   itemPick = n;
   say("itemMessage", "");
-  setItems([...allItems(), { n, file, avatar: itemAvatar(), name: "", anchor: "head", x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, on: true, follow: true, behind: false, front: false, ...start }]);
-  openStage();
+  setItems([...allItems(), { n, file, avatar: itemAvatar(), name: "", anchor: "head", x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, on: true, follow: true, behind: false, front: false, pixel: true, auto: false, sound: tone, volume: 0.7, play: once ? Date.now() : 0, ...start }]);
+  if (!sound) openStage();
 }
 
-const ANCHORS = { head: "Kopf", chest: "Brust", left: "Hand rechts im Bild", right: "Hand links im Bild" };
+const ANCHORS = { head: t("Kopf"), chest: t("Brust"), left: t("Hand rechts im Bild"), right: t("Hand links im Bild"), stage: t("Fest im Raum") };
 function showItems() {
   if (!settings) return;
   if (!itemKind) itemKind = kinds.has("3d") ? "3d" : "2d";
   document.querySelector(`[name=itemKind][value="${itemKind}"]`).checked = true;
   const mine = myItems();
   // Namen der Tasten
-  for (let n = 1; n <= 10; n++) {
+  for (let n = 1; n <= 20; n++) {
     const names = settings.items.filter((i) => i.n === n && (i.avatar === settings.model || i.avatar === settings.figure)).map(nameOfItem);
     const row = document.querySelector(`[data-row="item:${n}"]`);
     row.hidden = !names.length;
-    row.firstElementChild.textContent = `Gegenstand ${n}${names.length ? `: ${[...new Set(names)].join(" und ")}` : ""}`;
+    row.firstElementChild.textContent = t`Gegenstand ${n}${names.length ? `: ${[...new Set(names)].join(t(" und "))}` : ""}`;
   }
+  if (!mine.some((i) => i.n === itemPick)) itemPick = mine[0]?.n ?? null;
   const item = mine.find((i) => i.n === itemPick);
   for (const input of $("itemEdit").querySelectorAll("[data-item]")) {
     if (!item || input.matches(":active")) continue;
@@ -1884,44 +1938,55 @@ function showItems() {
     else if (document.activeElement !== input || input.type === "range") input.value = item[key];
     if (input.type === "range") input.previousElementSibling.lastElementChild.textContent = showValue(key, item[key]);
   }
-  const key = JSON.stringify([itemKind, itemAvatar(), itemPick, mine.map((i) => [i.n, i.file, i.name, i.on]), shelf, settings.keys]);
+  const key = JSON.stringify([itemKind, itemAvatar(), itemPick, mine.map((i) => [i.n, i.file, i.name, i.on, i.sound]), shelf, settings.keys]);
   if (key === itemsKey) return;
   itemsKey = key;
-  const avatarName = itemKind === "3d" ? models.find((m) => m.id === settings.model)?.title || "dein 3D-Modell" : figureNow()?.title || "deine 2D-Figur";
-  $("itemNote").textContent = `Gerade für „${avatarName}“. Jeder Avatar hat seine eigenen Gegenstände, in Profilen werden sie mitgespeichert.`;
-  $("itemTypes").textContent = itemKind === "3d" ? "PNG, WebP oder 3D-Modelle als GLB, bis 50 MB." : "PNG oder WebP mit durchsichtigem Hintergrund, auch animiert.";
-  $("itemFile").accept = itemKind === "3d" ? ".png,.webp,.glb" : ".png,.webp";
+  const avatarName = itemKind === "3d" ? models.find((m) => m.id === settings.model)?.title || t("dein 3D-Modell") : figureNow()?.title || t("deine 2D-Figur");
+  $("itemNote").textContent = t`Gerade für „${avatarName}“. Jeder Avatar hat seine eigenen Gegenstände, in Profilen werden sie mitgespeichert.`;
+  $("itemTypes").textContent = itemKind === "3d" ? t("GIF, PNG, WebP, 3D-Modelle als GLB und Töne als MP3, WAV, OGG oder M4A, bis 50 MB. Du kannst sie auch einfach hierher ziehen.") : t("GIF, PNG, WebP und Töne als MP3, WAV, OGG oder M4A, bis 50 MB. Du kannst sie auch einfach hierher ziehen.");
+  $("itemFile").accept = ".gif,.png,.webp,.mp3,.wav,.ogg,.m4a" + (itemKind === "3d" ? ",.glb" : "");
   $("itemList").replaceChildren(...mine.map((i) => {
     const li = document.createElement("li");
     li.classList.toggle("active", i.n === itemPick);
-    const choose = button("", `${nameOfItem(i)} bearbeiten`, () => {
+    const choose = button("", t`${nameOfItem(i)} bearbeiten`, () => {
       itemPick = i.n;
       showItems();
-      openStage();
+      if (!fileInfo(i.file).sound) openStage();
     });
     choose.className = "choose";
     const text = Object.assign(document.createElement("span"), { textContent: nameOfItem(i) });
     choose.append(thumbOf(i.file), text);
     const k = settings.keys["item:" + i.n];
     const kbd = Object.assign(document.createElement("kbd"), { textContent: k || "", hidden: !k });
-    const toggle = button(i.on ? "An" : "Aus", `${nameOfItem(i)} ${i.on ? "ausschalten" : "einschalten"}`, () => setItems(allItems().map((x) => (x === i ? { ...x, on: !x.on } : x))));
-    toggle.setAttribute("aria-pressed", i.on);
-    toggle.classList.toggle("primary", i.on);
+    const once = fileInfo(i.file).once;
+    const toggle = once ? button(t("Abspielen"), t`${nameOfItem(i)} abspielen`, () => setItems(allItems().map((x) => (x.avatar === i.avatar && x.n === i.n ? { ...x, on: true, play: Date.now() } : x)))) : button(i.on ? t("An") : t("Aus"), `${nameOfItem(i)} ${i.on ? t("ausschalten") : t("einschalten")}`, () => setItems(allItems().map((x) => (x.avatar === i.avatar && x.n === i.n ? { ...x, on: !x.on } : x))));
+    if (!once) {
+      toggle.setAttribute("aria-pressed", i.on);
+      toggle.classList.toggle("primary", i.on);
+    }
     li.append(choose, kbd, toggle);
     return li;
-  }), ...(mine.length ? [] : [Object.assign(document.createElement("li"), { textContent: "Noch nichts dran. Such dir unten etwas aus." })]));
+  }), ...(mine.length ? [] : [Object.assign(document.createElement("li"), { textContent: t("Noch nichts dran. Such dir unten etwas aus.") })]));
   drawItemEdit(item);
-  $("itemShelf").replaceChildren(...shelf.filter((f) => itemKind === "3d" || !f.glb).map((f) => {
+  const cellOf = (f) => {
     const cell = document.createElement("div");
-    const pick = button("", `${f.title} hinzufügen`, () => addItem(f.file));
+    const pick = button("", t`${f.title} hinzufügen`, () => addItem(f.file));
     pick.classList.add("pic");
-    pick.append(f.glb ? "3D" : Object.assign(new Image(), { src: itemUrl(f.file), alt: "" }));
+    pick.classList.toggle("tone", f.sound);
+    pick.classList.toggle("fx", f.fx);
+    pick.append(pictureOf(f.file) || Object.assign(new Image(), { src: itemUrl(f.file), alt: "" }));
     cell.append(pick, Object.assign(document.createElement("small"), { textContent: f.title, title: f.title }));
-    if (!f.builtin) cell.append(button("Löschen", `${f.title} löschen`, () => deleteItemFile(f), true));
+    if (!f.builtin) cell.append(button(t("Löschen"), t`${f.title} löschen`, () => deleteItemFile(f), true));
     return cell;
-  }));
+  };
+  if (shelfKey === itemKind + JSON.stringify(shelf)) return;
+  shelfKey = itemKind + JSON.stringify(shelf);
+  $("fxShelf").replaceChildren(...shelf.filter((f) => f.fx).map(cellOf));
+  $("soundShelf").replaceChildren(...shelf.filter((f) => f.sound).map(cellOf));
+  $("itemShelf").replaceChildren(...shelf.filter((f) => !f.fx && !f.sound && (itemKind === "3d" || !f.glb)).map(cellOf));
 }
-const showValue = (key, v) => (/^r/.test(key) ? Math.round(v) + "°" : key === "size" ? Math.round(v * 100) + " %" : String(Math.round(v * 100) / 100).replace(".", ","));
+let shelfKey = "";
+const showValue = (key, v) => (/^r/.test(key) ? Math.round(v) + "°" : key === "size" || key === "volume" ? Math.round(v * 100) + " %" : decimal(Math.round(v * 100) / 100));
 function drawItemEdit(item) {
   $("itemEdit").hidden = !item;
   if (!item) return $("itemEdit").replaceChildren();
@@ -1947,26 +2012,42 @@ function drawItemEdit(item) {
     return label;
   };
   const name = Object.assign(document.createElement("input"), { className: "text", value: item.name, placeholder: titleOf(item.file), maxLength: 40 });
-  name.setAttribute("aria-label", "Name des Gegenstands");
+  name.setAttribute("aria-label", t("Name des Gegenstands"));
   name.dataset.item = "name";
   name.onchange = () => editItem({ name: name.value.trim() });
+  const info = fileInfo(item.file);
   const parts = [name];
-  if (three) {
-    const label = Object.assign(document.createElement("label"), { className: "pick", textContent: "Befestigt an " });
+  if (three && !info.sound) {
+    const label = Object.assign(document.createElement("label"), { className: "pick", textContent: t("Befestigt an ") });
     const select = document.createElement("select");
-    select.append(...Object.entries(ANCHORS).map(([v, t]) => new Option(t, v)));
+    select.append(...Object.entries(ANCHORS).map(([v, text]) => new Option(text, v)));
     select.value = item.anchor;
     select.dataset.item = "anchor";
-    select.onchange = () => editItem({ anchor: select.value, x: 0, y: select.value === "head" ? 1 : 0, z: select.value === "chest" ? 0.9 : 0 });
+    select.onchange = () => editItem({ anchor: select.value, x: 0, y: select.value === "head" ? 1 : 0, z: { chest: 0.9, stage: -1.5 }[select.value] || 0 });
     label.append(select);
     parts.push(label);
   }
-  parts.push(slider("size", "Größe", 0.05, three ? 4 : 2, 0.01), slider("rz", "Drehen", -180, 180, 1));
-  if (three) parts.push(slider("z", "Nach hinten oder vorn", -3, 3, 0.02), slider("ry", "Seitlich drehen", -180, 180, 1), slider("rx", "Kippen", -180, 180, 1));
+  const reach = three ? 4 : 1.5;
+  if (!info.sound) parts.push(slider("x", t("Links oder rechts"), -reach, reach, 0.01), slider("y", t("Runter oder hoch"), -reach, reach, 0.01), slider("size", t("Größe"), 0.05, three ? 10 : 5, 0.01), slider("rz", t("Drehen"), -180, 180, 1));
+  if (three && !info.sound) parts.push(slider("z", t("Nach hinten oder vorn"), -3, 3, 0.02), slider("ry", t("Seitlich drehen"), -180, 180, 1), slider("rx", t("Kippen"), -180, 180, 1));
   const checks = Object.assign(document.createElement("div"), { className: "checks" });
-  if (three) checks.append(check("front", "Immer vor Haaren und Gesicht"));
-  else checks.append(check("follow", "Bewegt sich mit"), check("behind", "Hinter der Figur"));
-  const remove = button("Abnehmen", `${nameOfItem(item)} abnehmen`, () => {
+  if (info.sound) checks.append(check("auto", t("Beim Wechsel in diese Szene abspielen")));
+  else if (three) checks.append(check("front", t("Immer vor Haaren und Gesicht")));
+  else checks.append(check("follow", t("Bewegt sich mit")), check("behind", t("Hinter der Figur")));
+  if (info.fx) checks.append(check("pixel", t("Pixel-Look")));
+  if (info.once && !info.sound) checks.append(check("auto", t("Beim Wechsel in diese Szene abspielen")));
+  if (!info.sound) {
+    const label = Object.assign(document.createElement("label"), { className: "pick", textContent: t("Ton dazu ") });
+    const select = document.createElement("select");
+    select.append(new Option(t("keiner"), ""), ...shelf.filter((f) => f.sound).map((f) => new Option(f.title, f.file)));
+    select.value = item.sound;
+    select.dataset.item = "sound";
+    select.onchange = () => editItem({ sound: select.value, ...(info.once ? { play: Date.now() } : {}) });
+    label.append(select);
+    parts.push(label);
+  }
+  if (item.sound) parts.push(slider("volume", t("Lautstärke"), 0, 1, 0.01));
+  const remove = button(t("Abnehmen"), t`${nameOfItem(item)} abnehmen`, () => {
     itemPick = null;
     setItems(allItems().filter((x) => !(x.avatar === item.avatar && x.n === item.n)));
   }, true);
@@ -1975,31 +2056,96 @@ function drawItemEdit(item) {
 }
 
 async function deleteItemFile(f) {
-  if (!confirm(`„${f.title}“ löschen? Er verschwindet dann bei allen Avataren.`)) return;
+  if (!confirm(t`„${f.title}“ löschen? Er verschwindet dann bei allen Avataren.`)) return;
   try {
     await request("/api/items?id=" + encodeURIComponent(f.file), { method: "DELETE", headers: { "X-Avatar": "1" } });
-    say("itemMessage", `„${f.title}“ ist gelöscht.`);
+    say("itemMessage", t`„${f.title}“ ist gelöscht.`);
     await loadItems();
     poll();
   } catch (err) {
-    say("itemMessage", "Hat nicht geklappt: " + err.message, true);
+    say("itemMessage", t("Hat nicht geklappt: ") + err.message, true);
   }
 }
 $("itemAdd").onclick = () => $("itemFile").click();
+$("silence").onclick = () => act("silence");
 $("itemFile").onchange = async (e) => {
-  const file = e.target.files[0];
+  const list = [...e.target.files];
   e.target.value = "";
-  if (!file) return;
-  if (file.size > 50 * 1024 * 1024) return say("itemMessage", `„${file.name}“ ist größer als 50 MB.`, true);
-  say("itemMessage", `„${file.name}“ wird gespeichert …`);
+  for (const file of list) await uploadItem(file);
+};
+async function uploadItem(file) {
+  if (file.size > 50 * 1024 * 1024) return say("itemMessage", t`„${file.name}“ ist größer als 50 MB.`, true);
+  say("itemMessage", t`„${file.name}“ wird gespeichert …`);
   try {
     const { file: id } = await request("/api/items?name=" + encodeURIComponent(file.name), { method: "POST", headers: { "X-Avatar": "1" }, body: file });
     await loadItems();
+    if (itemKind === "2d" && fileInfo(id).glb) {
+      itemKind = "3d"; // 3D-Modelle gehen nur am 3D-Avatar
+      itemPick = null;
+      if (stageFrame) openStage();
+    }
     addItem(id);
   } catch (err) {
-    say("itemMessage", "Hat nicht geklappt: " + err.message, true);
+    say("itemMessage", t("Hat nicht geklappt: ") + err.message, true);
   }
-};
+}
+
+// ---------- Szenen ----------
+
+let sceneList = [];
+let sceneNow = null;
+let sceneBusy = false;
+function showScenes(state) {
+  for (const r of document.querySelectorAll("[name=soundOut]")) r.checked = r.value === state.settings.sound_out;
+  if (sceneBusy) return;
+  const key = JSON.stringify([state.scenes, state.scene]);
+  if (key === JSON.stringify([sceneList, sceneNow])) return;
+  sceneList = state.scenes;
+  sceneNow = state.scene;
+  $("sceneList").replaceChildren(...sceneList.map((s) => {
+    const b = button(s.name, t`Szene ${s.name} zeigen`, () => scene({ do: "use", n: s.n }));
+    b.setAttribute("aria-pressed", s.n === sceneNow);
+    return b;
+  }));
+  const name = sceneList.find((s) => s.n === sceneNow)?.name || "";
+  if (document.activeElement !== $("sceneName")) $("sceneName").value = name;
+  $("sceneDelete").disabled = sceneList.length < 2;
+  for (let n = 1; n <= 10; n++) {
+    const found = sceneList.find((s) => s.n === n);
+    const row = document.querySelector(`[data-row="scene:${n}"]`);
+    row.hidden = !found;
+    row.firstElementChild.textContent = t`Szene ${n}${found ? `: ${found.name}` : ""}`;
+  }
+}
+async function scene(job) {
+  sceneBusy = true;
+  busy++;
+  try {
+    // Erst die letzte Änderung sichern, sie gehört noch zur alten Szene
+    if (itemTimer) {
+      clearTimeout(itemTimer);
+      setItems(itemDraft);
+    }
+    while (itemDraft) await itemsSent;
+    const state = await post("/api/scenes", job);
+    sceneBusy = false;
+    if (job.do !== "rename") itemPick = null;
+    hear(state.sounds);
+    say("itemMessage", "");
+    if (document.activeElement === $("sceneName")) $("sceneName").blur();
+    show(state);
+  } catch (err) {
+    say("itemMessage", t("Hat nicht geklappt: ") + err.message, true);
+  } finally {
+    sceneBusy = false;
+    busy--;
+  }
+}
+$("sceneNew").onclick = () => scene({ do: "new" });
+$("sceneCopy").onclick = () => scene({ do: "copy", name: t`${$("sceneName").value} Kopie` });
+$("sceneDelete").onclick = () => confirm(t`Szene „${$("sceneName").value}“ löschen?`) && scene({ do: "delete", n: sceneNow });
+$("sceneName").onchange = () => scene({ do: "rename", n: sceneNow, name: $("sceneName").value });
+for (const r of document.querySelectorAll("[name=soundOut]")) r.onchange = () => change({ sound_out: r.value });
 for (const radio of document.querySelectorAll("[name=itemKind]")) {
   radio.onchange = () => {
     itemKind = radio.value;
@@ -2014,7 +2160,7 @@ function openStage() {
   if (stageFrame?.dataset.kind === itemKind) return;
   stageFrame?.remove();
   stageFrame = document.createElement("iframe");
-  stageFrame.title = "Vorschau";
+  stageFrame.title = t("Vorschau");
   stageFrame.tabIndex = -1;
   stageFrame.dataset.kind = itemKind;
   stageFrame.src = itemKind + ".html?obs=preview";
@@ -2145,8 +2291,8 @@ $("obsUrl").textContent = `${location.origin.replace("localhost", "127.0.0.1")}/
 $("obsCopy").onclick = async () => {
   try {
     await navigator.clipboard.writeText($("obsUrl").textContent);
-    $("obsCopy").textContent = "Kopiert";
-    setTimeout(() => ($("obsCopy").textContent = "Adresse kopieren"), 1500);
+    $("obsCopy").textContent = t("Kopiert");
+    setTimeout(() => ($("obsCopy").textContent = t("Adresse kopieren")), 1500);
   } catch {
     getSelection().selectAllChildren($("obsUrl")); // dann von Hand kopieren
   }

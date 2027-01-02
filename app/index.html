@@ -2,6 +2,7 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8" />
+  <script src="/api/lang.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Engine</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
@@ -31,6 +32,10 @@
       <a href="#hilfe">Hilfe</a>
       <a href="#update">Programm<span id="updateDot" class="dot" hidden></span></a>
     </nav>
+    <div class="segments lang" role="group" aria-label="Sprache / Language">
+      <label><input type="radio" name="lang" value="de" /><span lang="de" title="Deutsch">DE</span></label>
+      <label><input type="radio" name="lang" value="en" /><span lang="en" title="English">EN</span></label>
+    </div>
   </header>
 
   <p id="offline" class="banner" role="alert" hidden>Keine Verbindung zum Programm. Öffne die VTuber Engine wieder per Doppelklick, diese Seite verbindet sich dann von selbst.</p>
@@ -391,10 +396,21 @@
       </div>
       <p id="itemNote" class="note"></p>
       <div class="box">
+        <div class="group">
+          <b>Szene</b>
+          <div id="sceneList" class="row" role="group" aria-label="Szene wählen"></div>
+          <div class="row">
+            <input id="sceneName" class="text" maxlength="40" aria-label="Name der Szene" />
+            <button type="button" id="sceneNew">Neue Szene</button>
+            <button type="button" id="sceneCopy">Duplizieren</button>
+            <button type="button" id="sceneDelete" class="quiet">Löschen</button>
+          </div>
+          <p class="note">Wie in OBS: Jede Szene hat ihre eigenen Gegenstände, Effekte und Töne. Änderungen merkt sie sich von selbst.</p>
+        </div>
         <div class="items-split">
           <div>
             <div id="itemStage" class="item-stage" tabindex="0" role="group" aria-label="Gewählten Gegenstand verschieben, auch mit den Pfeiltasten"><button type="button" id="itemPreview">Vorschau laden</button></div>
-            <p class="note">Gegenstand auswählen, dann hier ziehen. Alles erscheint sofort auch im Avatar-Fenster und in OBS.</p>
+            <p class="note">Gegenstand auswählen, dann hier ziehen oder die Regler nehmen. Alles erscheint sofort auch im Avatar-Fenster und in OBS.</p>
           </div>
           <div class="group">
             <ul id="itemList" class="item-list"></ul>
@@ -402,11 +418,31 @@
           </div>
         </div>
         <div class="group">
-          <b>Hinzufügen</b>
+          <b>Effekte</b>
+          <div id="fxShelf" class="item-shelf"></div>
+          <b>Töne</b>
+          <div id="soundShelf" class="item-shelf"></div>
+          <b>Bilder, GIFs und 3D-Modelle</b>
           <div id="itemShelf" class="item-shelf"></div>
-          <div class="row"><button type="button" id="itemAdd">Eigene Datei hochladen</button><input type="file" id="itemFile" accept=".png,.webp,.glb" hidden /></div>
+          <div class="row"><button type="button" id="itemAdd">Eigene Dateien hochladen</button><input type="file" id="itemFile" multiple hidden /><button type="button" id="silence"><kbd data-key="silence"></kbd> <span>Alle Töne stoppen</span></button></div>
           <p class="note"><span id="itemTypes"></span> Prüf bei fremden Dateien die Nutzungsregeln, bevor du damit streamst.</p>
           <p id="itemMessage" class="message" role="status"></p>
+          <b>Töne laufen</b>
+          <div class="segments" role="group" aria-label="Wo Töne laufen">
+            <label><input type="radio" name="soundOut" value="obs" /><span>in OBS</span></label>
+            <label><input type="radio" name="soundOut" value="window" /><span>im Avatar-Fenster</span></label>
+          </div>
+          <p class="note">Ist OBS nicht verbunden, läuft der Ton im Avatar-Fenster. Für einen eigenen Regler im OBS-Mixer in der Browser-Quelle „Audio über OBS steuern“ einschalten.</p>
+          <details>
+            <summary>Wo finde ich kostenlosen Nachschub?</summary>
+            <ul>
+              <li><a href="https://gifcities.org" target="_blank" rel="noopener">GifCities</a>: alte Pixel-GIFs aus den 90ern, zum Beispiel „skull“ oder „fire“ suchen. Die Urheber sind meist unbekannt.</li>
+              <li><a href="https://pixabay.com/gifs/" target="_blank" rel="noopener">Pixabay</a>: GIFs und Geräusche, auch für Streams mit Einnahmen, ohne Namensnennung.</li>
+              <li><a href="https://giphy.com/stickers" target="_blank" rel="noopener">GIPHY Sticker</a>: durchsichtige GIFs. Die Rechte liegen bei den Erstellern.</li>
+              <li><a href="https://kenney.nl/assets" target="_blank" rel="noopener">Kenney</a>: Bilder, Geräusche und 3D-Modelle, gemeinfrei (CC0).</li>
+              <li><a href="https://poly.pizza" target="_blank" rel="noopener">Poly Pizza</a>: 3D-Modelle als GLB, je nach Modell mit Namensnennung.</li>
+            </ul>
+          </details>
         </div>
       </div>
     </section>

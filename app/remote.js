@@ -1,5 +1,6 @@
 // Transparente Seite für die OBS-Browser-Quelle (?obs=1). Sie hat keine eigene Kamera,
 // sondern zeichnet die Bewegungen nach, die das Avatar-Fenster über den lokalen Server schickt.
+import { t } from "./lang.js";
 import { onCommand, post } from "./link.js";
 
 const round = (x) => Math.round(x * 1000) / 1000;
@@ -42,7 +43,7 @@ export function createRemote({ values, hands, onUpdate }) {
   let last = 0;
   let frames = 0;
   let since = 0;
-  const api = { values, faceSeen: false, running: true, camera: false, emotion: null, micOn: false, micDb: -100, micVowel: "-", faceInfo: "aus", fps: 0, setInput() {}, start() {} };
+  const api = { values, faceSeen: false, running: true, camera: false, emotion: null, micOn: false, micDb: -100, micVowel: "-", faceInfo: t("aus"), fps: 0, setInput() {}, start() {} };
 
   onCommand(({ track }) => {
     if (!track) return;
