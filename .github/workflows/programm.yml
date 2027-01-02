@@ -1,6 +1,6 @@
-# Baut Mac-App und Windows-EXE und stellt sie als Release bereit.
-# Läuft, sobald auf main eine neue Zahl in VERSION steht.
-name: Programm bauen
+# Builds the Mac app and Windows EXE and publishes them as a release.
+# Runs as soon as VERSION has a new number on main.
+name: Build app
 on:
   push:
     branches: [main]
@@ -11,16 +11,16 @@ permissions:
   contents: read
 
 jobs:
-  bauen:
+  build:
     strategy:
       matrix:
         include:
           - os: macos-latest
-            datei: VTuber-Engine-macOS.zip
-            programm: dist/VTuber Engine.app/Contents/MacOS/VTuber-Engine
+            file: VTuber-Engine-macOS.zip
+            program: dist/VTuber Engine.app/Contents/MacOS/VTuber-Engine
           - os: windows-latest
-            datei: VTuber-Engine-Windows.exe
-            programm: dist/VTuber-Engine.exe
+            file: VTuber-Engine-Windows.exe
+            program: dist/VTuber-Engine.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -30,22 +30,22 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install pyinstaller==6.22.3 pillow
       - run: python -m PyInstaller --noconfirm build/avatar.spec
-      - name: Wirklich starten und prüfen
-        run: python build/test_app.py "${{ matrix.programm }}"
+      - name: Start the app and check it
+        run: python build/test_app.py "${{ matrix.program }}"
         env:
           PYTHONUTF8: "1"
       - if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent "dist/VTuber Engine.app" ${{ matrix.datei }}
+        run: ditto -c -k --keepParent "dist/VTuber Engine.app" ${{ matrix.file }}
       - if: runner.os == 'Windows'
-        run: copy dist\VTuber-Engine.exe ${{ matrix.datei }}
+        run: copy dist\VTuber-Engine.exe ${{ matrix.file }}
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.datei }}
-          path: ${{ matrix.datei }}
+          name: ${{ matrix.file }}
+          path: ${{ matrix.file }}
           if-no-files-found: error
 
-  veroeffentlichen:
-    needs: bauen
+  publish:
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -53,14 +53,14 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          path: fertig
+          path: dist
           merge-multiple: true
       - run: |
           tag="v$(tr -d '[:space:]' < VERSION)"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" fertig/* --clobber
+            gh release upload "$tag" dist/* --clobber
           else
-            gh release create "$tag" fertig/* --target "$GITHUB_SHA" --title "VTuber Engine ${tag#v}" --notes "Mac: Befehl aus dem README. Windows: EXE herunterladen und doppelklicken."
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "VTuber Engine ${tag#v}" --notes "Mac: run the command from the README. Windows: download the EXE and double-click it."
           fi
         env:
           GH_TOKEN: ${{ github.token }}
