@@ -1,5 +1,5 @@
 import { t, lang, decimal } from "./lang.js";
-import { createEffect, effectOf } from "./effects.js";
+import { createEffect, effectOf, startItem, soundOf } from "./effects.js";
 import { playSounds, silence } from "./sound.js";
 import { post, sendCommand, onCommand, sendMove } from "./link.js";
 import { createRig, parseSave } from "./rig2d.js";
@@ -1837,22 +1837,8 @@ const itemAvatar = () => (itemKind === "3d" ? settings.model : settings.figure);
 const allItems = () => itemDraft || settings.items;
 const myItems = () => allItems().filter((i) => i.avatar === itemAvatar()).sort((a, b) => a.n - b.n);
 const fileInfo = (file) => shelf.find((f) => f.file === file) || {};
-// Explosionen und Konfetti bringen ihren Ton gleich mit
-const START_SOUND = { explosion: "bumm", konfetti: "tusch", puff: "plopp" };
 const titleOf = (file) => shelf.find((f) => f.file === file)?.title || file.split("/")[1];
 const nameOfItem = (i) => i.name || titleOf(i.file);
-// Startwerte, damit die Beispiele gleich richtig sitzen
-const START = {
-  "2d": { feuer: { y: 0.5, size: 0.7, behind: true }, feuerwand: { y: -0.35, size: 1.5, follow: false }, rauch: { y: 0.55, size: 0.6, behind: true },
-    glitzer: { y: 0.1, size: 1.2 }, herzen: { y: 0.4, size: 0.8 }, aura: { y: 0.05, size: 1.7, behind: true }, regen: { y: 0.45, size: 0.9 }, schnee: { size: 1.5, follow: false },
-    explosion: { size: 1.6, follow: false }, konfetti: { y: 0.1, size: 1.8, follow: false }, puff: { size: 1.3, follow: false },
-    partyhut: { y: 0.47, size: 0.36 }, brille: { y: 0.07, size: 0.48 }, tasse: { x: 0.34, y: -0.34, size: 0.26, follow: false } },
-  "3d": {
-    feuer: { y: 1.25, z: -0.2, size: 1.7 }, feuerwand: { anchor: "stage", y: -0.6, z: 1.2, size: 4 }, rauch: { y: 1.4, size: 1.3 }, glitzer: { z: 0.9, size: 2.6 },
-    herzen: { y: 0.9, z: 0.7, size: 1.6 }, aura: { anchor: "chest", z: -0.8, size: 5 }, regen: { y: 1.5, z: 0.3, size: 2 }, schnee: { anchor: "stage", z: 1.2, size: 4 },
-    explosion: { anchor: "stage", z: 1.2, size: 4 }, konfetti: { anchor: "stage", y: 0.7, z: 1.2, size: 4.5 }, puff: { anchor: "stage", z: 1.2, size: 3 },
-    partyhut: { y: 1.15, size: 0.9 }, brille: { y: 0.23, z: 0.6, size: 0.75, front: true }, tasse: { anchor: "chest", x: 0.7, y: -0.1, z: 0.9, size: 0.6 } },
-};
 
 async function loadItems() {
   try {
@@ -1908,14 +1894,10 @@ function addItem(file) {
   const used = myItems().map((i) => i.n);
   const n = Array.from({ length: 20 }, (_, i) => i + 1).find((i) => !used.includes(i));
   if (!n) return say("itemMessage", t("Mehr als 20 Gegenstände pro Avatar gehen nicht."), true);
-  const normal = itemKind === "3d" ? { y: 1, size: 0.8 } : { y: 0.3, size: 0.35 };
-  const builtin = /^builtin\/(\w+)/.exec(file)?.[1];
-  const start = START[itemKind][builtin] || normal;
   const { sound, once } = fileInfo(file);
-  const tone = sound ? file : START_SOUND[builtin] ? `builtin/${START_SOUND[builtin]}.wav` : "";
   itemPick = n;
   say("itemMessage", "");
-  setItems([...allItems(), { n, file, avatar: itemAvatar(), name: "", anchor: "head", x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, on: true, follow: true, behind: false, front: false, pixel: true, auto: false, sound: tone, volume: 0.7, play: once ? Date.now() : 0, ...start }]);
+  setItems([...allItems(), { ...startItem(itemKind, file), n, avatar: itemAvatar(), sound: sound ? file : soundOf(file), play: once ? Date.now() : 0 }]);
   if (!sound) openStage();
 }
 
@@ -2059,7 +2041,7 @@ function drawItemEdit(item) {
 }
 
 async function deleteItemFile(f) {
-  if (!confirm(t`„${f.title}“ löschen? Er verschwindet dann bei allen Avataren.`)) return;
+  if (!confirm(t`„${f.title}“ löschen? Die Datei verschwindet dann bei allen Avataren und aus den Twitch-Zuordnungen.`)) return;
   try {
     await request("/api/items?id=" + encodeURIComponent(f.file), { method: "DELETE", headers: { "X-Avatar": "1" } });
     say("itemMessage", t`„${f.title}“ ist gelöscht.`);
@@ -2296,6 +2278,7 @@ let twitchShown = ""; // läuft jede Sekunde, Listen nur bei Änderungen neu bau
 
 const showSeconds = (id) => (document.querySelector(`output[for=${id}]`).textContent = t`${$(id).value} Sekunden`);
 
+let twitchStopped = false;
 function showTwitch(state) {
   twitch = state.twitch;
   const on = twitch.status === "live" || twitch.status === "connecting";
@@ -2318,6 +2301,9 @@ function showTwitch(state) {
   put("twitchState", text);
   put("twitchMessage", twitch.error ? t(twitch.error) : "", true);
   const stop = settings.twitch_stop;
+  // Der Notstopp kann auch per Taste kommen: dann hier laufende Testtöne beenden
+  if (stop && !twitchStopped) playSounds(shelf.filter((f) => f.sound).map((f) => ({ key: "twitch|" + f.file, stop: true })));
+  twitchStopped = stop;
   $("twitchStop").classList.toggle("primary", stop);
   $("twitchStop").setAttribute("aria-pressed", stop);
   const label = stop ? t("Wieder freigeben") : t("Notstopp");
@@ -2327,7 +2313,7 @@ function showTwitch(state) {
     if (!$(id).matches(":active")) $(id).value = settings[id];
     showSeconds(id);
   }
-  const key = JSON.stringify([settings.twitch_rules, settings.figure, twitch.rewards, twitch.points, twitch.status, twitch.extra, twitch.relogin]);
+  const key = JSON.stringify([settings.twitch_rules, settings.figure, twitch.rewards, twitch.points, twitch.status, twitch.extra, twitch.relogin, shelf]);
   if (key === twitchShown) return;
   twitchShown = key;
   renderTwitch();
@@ -2336,6 +2322,7 @@ function showTwitch(state) {
 const twitchTitle = (rule) => rule.kind === "follow" ? t("Neuer Follow") : rule.kind === "sub" ? t("Neuer Sub") : rule.title;
 const twitchActionName = (action) => {
   const [kind, name] = action.split(":");
+  if (kind === "effect" || kind === "sound") return titleOf(action.slice(kind.length + 1));
   return (kind === "mood" && stateLabel(figureNow() || COMIC, name)) || ACTIONS.find(([id]) => id === action)?.[1] || action;
 };
 
@@ -2344,10 +2331,10 @@ function renderTwitch() {
   $("twitchRules").replaceChildren(...settings.twitch_rules.map((rule) => {
     const li = document.createElement("li");
     const b = document.createElement("b");
-    b.textContent = `${twitchTitle(rule)} → ${twitchActionName(rule.do)}`;
+    b.textContent = `${twitchTitle(rule)} → ${twitchActionName(rule.do)}${rule.sound ? " + " + titleOf(rule.sound) : ""}`;
     li.append(
       b,
-      button(t("Testen"), t`${twitchTitle(rule)} testen`, () => twitchPost("test", { do: rule.do }, "twitchFormMessage")),
+      button(t("Testen"), t`${twitchTitle(rule)} testen`, () => twitchPost("test", { do: rule.do, sound: rule.sound }, "twitchFormMessage")),
       button(t("Entfernen"), t`${twitchTitle(rule)} entfernen`, () => change({ twitch_rules: settings.twitch_rules.filter((r) => r.kind !== rule.kind || r.match !== rule.match) }), true),
     );
     return li;
@@ -2359,8 +2346,23 @@ function renderTwitch() {
   };
   // Zusätzliche Zustände nur, wenn die gewählte Figur sie hat
   const extra = new Set(statesOf(figureNow() || COMIC));
-  keep($("twitchDo"), ACTIONS.filter(([id]) => id.startsWith("emote:") || (id.startsWith("mood:") && id !== "mood:neutral" && (!/^mood:x/.test(id) || extra.has(id.slice(5)))))
-    .map(([id]) => [id, twitchActionName(id)]));
+  const actions = (list) => list.map((id) => [id, twitchActionName(id)]);
+  const ids = ACTIONS.map(([id]) => id);
+  const sounds = shelf.filter((f) => f.sound);
+  const choice = $("twitchDo").value;
+  $("twitchDo").replaceChildren(...[
+    [t("Stimmungen"), actions(ids.filter((id) => id.startsWith("mood:") && id !== "mood:neutral" && (!/^mood:x/.test(id) || extra.has(id.slice(5)))))],
+    [t("Emotes, nur 3D"), actions(ids.filter((id) => id.startsWith("emote:")))],
+    [t("Effekte"), actions(shelf.filter((f) => f.fx).map((f) => "effect:" + f.file))],
+    [t("Töne"), actions(sounds.map((f) => "sound:" + f.file))],
+  ].filter(([, options]) => options.length).map(([label, options]) => {
+    const group = Object.assign(document.createElement("optgroup"), { label });
+    group.append(...options.map(([value, text]) => new Option(text, value)));
+    return group;
+  }));
+  if ([...$("twitchDo").options].some((o) => o.value === choice)) $("twitchDo").value = choice;
+  keep($("twitchSound"), [["", t("Ohne Ton")], ...sounds.map((f) => [f.file, t`Mit Ton: ${f.title}`])]);
+  $("twitchSound").hidden = !$("twitchDo").value.startsWith("effect:");
   keep($("twitchReward"), twitch.rewards.map((r) => [r.id, r.title]));
   showTwitchKind();
 }
@@ -2388,6 +2390,7 @@ async function twitchPost(what, body = {}, where = "twitchMessage") {
   try {
     const state = await post("/api/twitch/" + what, body);
     say(where, "");
+    playSounds(state.sounds, () => say(where, t("Der Ton lässt sich nicht abspielen."), true));
     if (busy === 1) show(state);
   } catch (err) {
     say(where, err.message, true);
@@ -2404,6 +2407,11 @@ $("twitchStop").onclick = async () => {
   poll();
 };
 $("twitchKind").onchange = showTwitchKind;
+$("twitchDo").onchange = () => {
+  const [kind, file] = $("twitchDo").value.split(":");
+  $("twitchSound").hidden = kind !== "effect";
+  if (kind === "effect") $("twitchSound").value = soundOf(file); // passender Ton als Vorschlag
+};
 for (const id of TWITCH_TIMES) {
   $(id).oninput = () => showSeconds(id);
   $(id).onchange = () => change({ [id]: Number($(id).value) });
@@ -2418,7 +2426,7 @@ $("twitchForm").onsubmit = async (e) => {
   if (settings.twitch_rules.some((r) => r.kind === kind && r.match === match)) return say("twitchFormMessage", t("Das ist schon zugeordnet. Entferne erst den alten Eintrag."), true);
   if (settings.twitch_rules.length >= 50) return say("twitchFormMessage", t("Mehr als 50 Zuordnungen gehen nicht."), true);
   const title = kind !== "reward" ? match : $("twitchReward").selectedOptions[0].textContent;
-  await change({ twitch_rules: [...settings.twitch_rules, { kind, match, title, do: $("twitchDo").value }] });
+  await change({ twitch_rules: [...settings.twitch_rules, { kind, match, title, do: $("twitchDo").value, sound: $("twitchSound").hidden ? "" : $("twitchSound").value }] });
   $("twitchCommand").value = "";
   showTwitchKind();
 };

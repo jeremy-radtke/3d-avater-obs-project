@@ -48,7 +48,7 @@ MAX_ITEMS = 20  # pro Avatar
 MAX_SCENES = 30
 EMOTES = ("wave", "cheer", "dance", "bow", "jump")
 ACTIONS = [f"mood:{m}" for m in STATES] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk", "mute"] + [f"item:{n}" for n in range(1, MAX_ITEMS + 1)] + [f"scene:{n}" for n in range(1, 11)] + ["silence"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")] + ["viewers:stop", "viewers:go"]
-VIEWER_ACTIONS = [f"mood:{m}" for m in STATES[1:]] + [f"emote:{e}" for e in EMOTES]  # mehr dürfen Zuschauer nicht auslösen
+VIEWER_ACTIONS = [f"mood:{m}" for m in STATES[1:]] + [f"emote:{e}" for e in EMOTES]  # dazu Effekte und Töne, siehe viewer_may
 REACT = ("mouth", "head", "hands", "moods", "emotes")  # worauf ein Avatar in OBS reagiert
 # Ohne weitere Tasten, damit es nichts mit Buchstaben und Textfeldern zu tun bekommt
 KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
@@ -334,7 +334,7 @@ def clean_items(given):
         play = i.get("play")
         item["play"] = play if isinstance(play, int) and not isinstance(play, bool) and 0 < play < 1e14 else 0
         sound = i["file"] if is_sound(i["file"]) else i.get("sound")
-        item["sound"] = sound if isinstance(sound, str) and is_sound(sound) and item_path(sound) else ""
+        item["sound"] = sound_file(sound)
         out.append(item)
     return out
 
@@ -355,11 +355,27 @@ def effect_info(path):
         return {}
 
 
+def viewer_may(action):
+    """Zuschauer lösen nur Stimmungen, Emotes, Effekte und Töne aus, sonst nichts."""
+    if not isinstance(action, str):
+        return False
+    kind, _, file = action.partition(":")
+    if kind == "effect":
+        return file.endswith(".fx") and item_path(file) is not None
+    if kind == "sound":
+        return sound_file(file) != ""
+    return action in VIEWER_ACTIONS
+
+
+def sound_file(file):
+    return file if isinstance(file, str) and is_sound(file) and item_path(file) else ""
+
+
 def clean_rules(given):
     """Zuordnungen für Twitch. Jeder Befehl, jede Belohnung, Follow und Sub löst genau eine Aktion aus."""
     out, used = [], set()
     for r in given if isinstance(given, list) else []:
-        if not isinstance(r, dict) or r.get("kind") not in ("chat", "reward", "follow", "sub") or r.get("do") not in VIEWER_ACTIONS or not isinstance(r.get("match"), str):
+        if not isinstance(r, dict) or r.get("kind") not in ("chat", "reward", "follow", "sub") or not viewer_may(r.get("do")) or not isinstance(r.get("match"), str):
             continue
         if r["kind"] == "chat":
             match = "!" + r["match"].strip().lstrip("!").casefold()
@@ -372,7 +388,8 @@ def clean_rules(given):
         if not ok or (r["kind"], match) in used:
             continue
         used.add((r["kind"], match))
-        out.append({"kind": r["kind"], "match": match, "title": match if r["kind"] != "reward" else str(r.get("title") or match)[:100], "do": r["do"]})
+        out.append({"kind": r["kind"], "match": match, "title": match if r["kind"] != "reward" else str(r.get("title") or match)[:100], "do": r["do"],
+                    "sound": sound_file(r.get("sound")) if r["do"].startswith("effect:") else ""})
     return out[:MAX_RULES]
 
 
@@ -414,6 +431,11 @@ def play_sounds(before):
             start = not was or not was["on"] or was["sound"] != i["sound"]
         if start:
             out.append({"key": "|".join(map(str, key)), "file": i["sound"], "volume": i["volume"]})
+    return send_sounds(out)
+
+
+def send_sounds(out):
+    """Gibt zurück, was keine offene Seite abspielen kann."""
     if not out:
         return []
     # Genau eine Seite spielt ab, sonst hört man alles doppelt
@@ -668,7 +690,7 @@ def run_action(action):
             keep_scene()
             return show_scene(int(name))
     elif kind == "viewers":
-        stop_viewers(name == "stop")
+        return stop_viewers(name == "stop")
     elif kind == "show":
         write_settings({"show": name})
         broadcast({"sync": True})
@@ -679,7 +701,8 @@ def run_action(action):
 # ---------- Zuschauer auf Twitch ----------
 # Der Server spricht selbst mit Twitch. Das Token verlässt ihn nur dorthin, das Dashboard bekommt es nie zu sehen.
 
-viewers = {"next": 0.0, "people": {}, "waiting": deque(), "timer": None, "mood_timer": None, "mood_run": 0, "followed": set()}
+viewers = {"next": 0.0, "people": {}, "waiting": deque(), "timer": None, "mood_timer": None, "mood_run": 0, "followed": set(),
+           "effects": {}, "effect_run": 0, "sounds": set()}
 twitch = {"run": 0, "status": "off", "code": None, "url": None, "login": None, "points": None, "rewards": [], "extra": [], "relogin": False, "error": None}
 twitch_tokens = {}  # access, refresh, user_id, login
 token_lock = threading.RLock()  # immer vor „lock“ nehmen, hier wird auch aufs Netz gewartet
@@ -722,7 +745,8 @@ def viewer_next():
             rule = viewers["waiting"].popleft()
             viewers["next"] = time.monotonic() + settings["twitch_pause"]
             log(f"Twitch: {rule['title']}")
-            viewer_action(rule["do"])
+            if viewer_action(rule["do"], rule["sound"]):
+                log("Twitch: Kein Avatar offen, der den Ton abspielen kann")
             left = settings["twitch_pause"]
         if viewers["waiting"]:
             viewers["timer"] = later(left, viewer_wake)
@@ -743,12 +767,20 @@ def later(seconds, job, *args):
     return timer
 
 
-def viewer_action(action):
+def viewer_action(action, sound=""):
+    """Gibt zurück, welche Töne keine offene Seite abspielen kann."""
     global viewer_mood
+    if not viewer_may(action):
+        return []  # Datei inzwischen gelöscht
     kind, _, name = action.partition(":")
     if kind == "emote":
         broadcast({"emote": name})
-        return
+        return []
+    if kind == "effect":
+        viewer_effect(name)
+        return viewer_sound(sound)
+    if kind == "sound":
+        return viewer_sound(name)
     with lock:
         viewer_mood = name
         viewers["mood_run"] += 1
@@ -756,6 +788,38 @@ def viewer_action(action):
             viewers["mood_timer"].cancel()
         viewers["mood_timer"] = later(settings["twitch_hold"], viewer_mood_over, viewers["mood_run"])
     show_mood()
+    return []
+
+
+def viewer_effect(file):
+    """Läuft neben den eigenen Gegenständen und wird nie gespeichert. Derselbe Effekt startet neu, statt sich zu stapeln."""
+    with lock:
+        viewers["effect_run"] += 1
+        run = viewers["effect_run"]
+        old = viewers["effects"].get(file)
+        if old:
+            old["timer"].cancel()
+        # Einmalige Effekte sind nach spätestens 3,2 Sekunden fertig
+        seconds = 5 if plays_once(file) else settings["twitch_hold"]
+        viewers["effects"][file] = {"n": old["n"] if old else 1000 + run, "play": now_ms(), "run": run,
+                                    "timer": later(seconds, viewer_effect_over, file, run)}
+    broadcast({"sync": True})
+
+
+def viewer_effect_over(file, run):
+    with lock:
+        if viewers["effects"].get(file, {}).get("run") != run:
+            return
+        del viewers["effects"][file]
+    broadcast({"sync": True})
+
+
+def viewer_sound(file):
+    if not sound_file(file):
+        return []
+    with lock:
+        viewers["sounds"].add(file)
+        return send_sounds([{"key": "twitch|" + file, "file": file, "volume": ITEM_RANGES["volume"][2]}])
 
 
 def viewer_mood_over(run):
@@ -768,7 +832,8 @@ def viewer_mood_over(run):
 
 
 def stop_viewers(stop):
-    """Notstopp: nichts mehr annehmen, Wartendes verwerfen, Stimmung der Zuschauer zurücknehmen."""
+    """Notstopp: nichts mehr annehmen, Wartendes verwerfen, alles von Zuschauern zurücknehmen.
+    Gibt die Töne zurück, die auch das Dashboard stoppen soll."""
     global viewer_mood
     with lock:
         write_settings({"twitch_stop": stop})
@@ -777,10 +842,18 @@ def stop_viewers(stop):
             viewers["timer"].cancel()
             viewers["timer"] = None
         had, viewer_mood = viewer_mood, None
+        for effect in viewers["effects"].values():
+            effect["timer"].cancel()
+        viewers["effects"].clear()
+        quiet = [{"key": "twitch|" + file, "stop": True} for file in sorted(viewers["sounds"])]
+        viewers["sounds"].clear()
     if stop and had:
         show_mood()
+    if quiet:
+        broadcast({"sounds": quiet})  # an alle, inzwischen kann eine andere Seite zuständig sein
     broadcast({"sync": True})
     log("Notstopp: Zuschauer lösen nichts mehr aus" if stop else "Zuschauer dürfen wieder auslösen")
+    return quiet
 
 
 def read_tokens():
@@ -2629,13 +2702,13 @@ class Handler(SimpleHTTPRequestHandler):
 
     def post_twitch_test(self):
         """Spielt eine Zuordnung ab, ganz ohne Twitch und ohne Pause."""
-        action = str(self.body_json().get("do"))
-        if action not in VIEWER_ACTIONS:
+        data = self.body_json()
+        if not viewer_may(data.get("do")):
             raise UserError("Diesen Befehl gibt es nicht.")
         if settings["twitch_stop"]:
             raise UserError("Der Notstopp ist an. Erst wieder freigeben.")
-        viewer_action(action)
-        return state()
+        sounds = viewer_action(data["do"], data.get("sound"))
+        return {**state(), "sounds": sounds}
 
     def post_restart(self):
         self.body_json()  # lesen, sonst stört der Rest die nächste Anfrage
@@ -2689,6 +2762,7 @@ def state():
             "obsScene": any(x.kind == "scene" for x in listeners), "obsKinds": sorted({x.kind for x in listeners if x.obs and x.kind in ("2d", "3d")}),
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
             "twitch": twitch_state(),
+            "viewerEffects": [{"n": e["n"], "file": file, "play": e["play"]} for file, e in viewers["effects"].items()],
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
         }
 

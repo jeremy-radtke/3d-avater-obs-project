@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.21.0",
+    "notes": [
+      "Twitch: Zuschauer lösen jetzt auch Effekte und Töne aus, in 2D und 3D",
+      "Zu einem Effekt lässt sich gleich ein Ton auswählen, auch ein eigener"
+    ],
+    "en": [
+      "Twitch: viewers can now trigger effects and sounds too, in 2D and 3D",
+      "You can pick a sound to go with an effect, including your own"
+    ]
+  },
+  {
     "version": "1.20.0",
     "notes": [
       "Twitch: Auch Follows und Subs lösen jetzt Stimmungen und Emotes aus",

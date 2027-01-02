@@ -8,6 +8,7 @@ import { createArmRig } from "./arms3d.js";
 import { connect, applyBackground, onCommand, sendCommand, sendMove, freshMove, actionFor, run, tellReady, answerDrags, OBS, PREVIEW } from "./link.js";
 import { createRemote, share, setReact } from "./remote.js";
 import { createItems3d } from "./items3d.js";
+import { viewerItems } from "./effects.js";
 import { createMood } from "./mood.js";
 import { createMoodReport } from "./emotion.js";
 import { createWatch, createSleep, createZzz, createSleepImage } from "./afk.js";
@@ -417,7 +418,7 @@ const change = connect("3d", tracker, (state) => {
   faceMood = state.faceMood;
   setAfk(state.afk);
   place.set(PREVIEW ? [0.5, 0, 0.85, 0] : settings.place_3d);
-  items.set(settings.items.filter((i) => i.avatar === settings.model));
+  items.set([...settings.items.filter((i) => i.avatar === settings.model), ...viewerItems("3d", state)]);
   applyBackground(settings.background, tracker.running);
   showModel(settings.model, state.modelUrl);
   if (OBS) handTracker.enabled = settings.hands && react.hands;
