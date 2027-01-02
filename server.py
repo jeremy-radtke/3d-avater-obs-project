@@ -4,25 +4,31 @@
 Nur Python-Standardbibliothek, ab Python 3.9. Läuft ausschließlich auf 127.0.0.1.
 """
 import base64
+import hashlib
+import http.client
 import io
 import json
 import os
 import re
 import shutil
 import signal
+import socket
+import ssl
 import struct
 import subprocess
 import sys
 import threading
 import time
 import unicodedata
+import urllib.error
+import urllib.request
 import webbrowser
 import zipfile
 import zlib
 from collections import deque
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 APP = ROOT / "app"
@@ -41,14 +47,16 @@ FACE_MOODS = ("happy", "angry", "sad", "surprised")  # erkennt app/emotion.js am
 MAX_ITEMS = 20  # pro Avatar
 MAX_SCENES = 30
 EMOTES = ("wave", "cheer", "dance", "bow", "jump")
-ACTIONS = [f"mood:{m}" for m in STATES] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk", "mute"] + [f"item:{n}" for n in range(1, MAX_ITEMS + 1)] + [f"scene:{n}" for n in range(1, 11)] + ["silence"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")]
+ACTIONS = [f"mood:{m}" for m in STATES] + [f"emote:{e}" for e in EMOTES] + ["center", "calibrate", "afk", "mute"] + [f"item:{n}" for n in range(1, MAX_ITEMS + 1)] + [f"scene:{n}" for n in range(1, 11)] + ["silence"] + [f"show:{s}" for s in ("2d", "3d", "both", "none")] + ["viewers:stop", "viewers:go"]
+VIEWER_ACTIONS = [f"mood:{m}" for m in STATES[1:]] + [f"emote:{e}" for e in EMOTES]  # mehr dürfen Zuschauer nicht auslösen
 REACT = ("mouth", "head", "hands", "moods", "emotes")  # worauf ein Avatar in OBS reagiert
 # Ohne weitere Tasten, damit es nichts mit Buchstaben und Textfeldern zu tun bekommt
 KEYS = [f"F{n}" for n in range(1, 13)] + [str(n) for n in range(10)]
 DEFAULT_KEYS = {**{f"mood:{m}": f"F{n}" for n, m in enumerate(MOODS, 1)},
                 **{f"emote:{e}": str(n) for n, e in enumerate(EMOTES, 1)}, "center": "0", "calibrate": "9", "afk": "8", "mute": "7"}
 # Gehören zum Rechner und zum Sitzplatz, nicht in ein Profil
-OWN = ("lang", "afk_over", "keys", "global_keys", "modifier", "calibration", "neutral_face", "cam_device", "mic_device", "power", "sound_out")
+OWN = ("lang", "afk_over", "keys", "global_keys", "modifier", "calibration", "neutral_face", "cam_device", "mic_device", "power", "sound_out",
+       "twitch_rules", "twitch_stop", "twitch_pause", "twitch_user_pause", "twitch_hold")
 MODIFIERS = ("ctrl+shift", "ctrl+alt", "alt+shift")
 SLOTS = ("normal", "mouth", "blink", "both", "rig", "afk",  # rig: bewegte Ebenen aus PNGTuber Plus
          *(f"mood_{m}{end}" for m in STATES[1:] for end in ("", "_mouth", "_blink", "_both")))
@@ -56,12 +64,21 @@ STATE_ENDS = ("", "_mouth", "_blink", "_both")  # ein Zustand sind bis zu vier B
 MAX_STATE_NAME = 40
 SETTINGS = DATA / "settings.json"
 PROFILES = DATA / "profile.json"
+TWITCH_FILE = DATA / "twitch.json"  # Anmeldung, nur hier. Kommt nie in Profile, Protokoll oder Dashboard.
 
 REPO = "jeremy-radtke/vtuber-engine-project"
 BRANCH = "main"
 RAW_URL = os.environ.get("AVATAR_RAW_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/VERSION")
 NEU_URL = os.environ.get("AVATAR_NEU_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/app/neu.json")
 ZIP_URL = os.environ.get("AVATAR_ZIP_URL", f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}")
+# Öffentliche Kennung der bei Twitch registrierten App (Typ „Public“), kein Geheimnis
+TWITCH_ID = os.environ.get("AVATAR_TWITCH_ID", "")
+TWITCH_AUTH = os.environ.get("AVATAR_TWITCH_AUTH", "https://id.twitch.tv/oauth2")
+TWITCH_API = os.environ.get("AVATAR_TWITCH_API", "https://api.twitch.tv/helix")
+TWITCH_WS = os.environ.get("AVATAR_TWITCH_WS", "wss://eventsub.wss.twitch.tv/ws")
+TWITCH_SCOPES = "user:read:chat channel:read:redemptions"  # nur lesen
+MAX_RULES = 50
+MAX_WAITING = 20  # so viele Einlösungen warten höchstens auf die Pause
 # Patch Notes aus dem Netz begrenzen: Größe, Anzahl, Länge
 MAX_NOTES_BYTES = 100_000
 MAX_NOTE_ENTRIES = 60
@@ -108,8 +125,13 @@ DEFAULTS = {"lang": "de", "model": "builtin/test.vrm", "figure": "builtin/comic"
             # Stimmung am Gesicht erkennen, und die Ruhemiene dazu (Reihenfolge wie in app/emotion.js)
             "auto_mood": False, "mood_sense": 0.6, "neutral_face": [],
             # Tasten, global gelten sie mit Zusatztaste auch in anderen Programmen
-            "keys": DEFAULT_KEYS, "global_keys": False, "modifier": "ctrl+shift"}
-RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2), "afk_after": (10, 600), "mood_sense": (0, 1)}
+            "keys": DEFAULT_KEYS, "global_keys": False, "modifier": "ctrl+shift",
+            # Was Zuschauer auf Twitch auslösen: {"kind": "chat" oder "reward", "match": Befehl oder ID, "title", "do"}
+            "twitch_rules": [], "twitch_stop": False,
+            # Sekunden: Pause zwischen zwei Aktionen, Pause pro Person im Chat, Dauer einer Stimmung
+            "twitch_pause": 5.0, "twitch_user_pause": 30.0, "twitch_hold": 15.0}
+RANGES = {"zoom": (0.2, 2), "mic": (0, 1), "follow_x": (0, 2), "follow_y": (0, 2), "tilt": (0, 2), "bounce": (0, 2), "sway": (0, 2), "afk_after": (10, 600), "mood_sense": (0, 1),
+          "twitch_pause": (0, 120), "twitch_user_pause": (0, 600), "twitch_hold": (3, 120)}
 
 settings = {"lang": "de"}  # echte Werte kommen beim Start
 lock = threading.RLock()
@@ -128,6 +150,7 @@ scenes = None  # wird beim ersten Zugriff geladen
 listeners = []  # offene Seiten, die Befehle und Bewegungen live bekommen
 mood = "neutral"  # von Hand gewählt, hat Vorrang
 face_mood = "neutral"  # am Gesicht erkannt
+viewer_mood = None  # von Zuschauern ausgelöst, gilt nur kurz und liegt über den anderen
 muted = False  # Mund bleibt zu, auch wenn du redest
 afk = None  # "auto" oder "manual", solange der Avatar schläft
 previous = None  # Version vor dem letzten Update
@@ -238,6 +261,7 @@ def clean_settings(s):
     if isinstance(s.get("afk_over"), list):
         out["afk_over"] = [i for i in s["afk_over"] if isinstance(i, str) and len(i) < 250][:200]
     out["items"] = clean_items(s.get("items"))
+    out["twitch_rules"] = clean_rules(s.get("twitch_rules"))
     looks = s.get("hand_looks")
     out["hand_looks"] = {
         k: {"style": v["style"], "color": v["color"].lower()} for k, v in list(looks.items())[:200]
@@ -255,7 +279,7 @@ def clean_settings(s):
             key = s["keys"][action] if action in s["keys"] else free.get(action)
             out["keys"][action] = key if key in KEYS and key not in used else None
             used.add(out["keys"][action])
-    for key in ("hands", "camera", "talk_only", "global_keys", "afk_auto", "auto_mood"):
+    for key in ("hands", "camera", "talk_only", "global_keys", "afk_auto", "auto_mood", "twitch_stop"):
         if isinstance(s.get(key), bool):
             out[key] = s[key]
     for key, (low, high) in RANGES.items():
@@ -324,6 +348,25 @@ def effect_info(path):
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def clean_rules(given):
+    """Zuordnungen für Twitch. Jeder Befehl und jede Belohnung löst genau eine Aktion aus."""
+    out, used = [], set()
+    for r in given if isinstance(given, list) else []:
+        if not isinstance(r, dict) or r.get("kind") not in ("chat", "reward") or r.get("do") not in VIEWER_ACTIONS or not isinstance(r.get("match"), str):
+            continue
+        if r["kind"] == "chat":
+            match = "!" + r["match"].strip().lstrip("!").casefold()
+            ok = re.fullmatch(r"![\w-]{1,30}", match)
+        else:
+            match = r["match"]
+            ok = re.fullmatch(r"[\w-]{1,80}", match)
+        if not ok or (r["kind"], match) in used:
+            continue
+        used.add((r["kind"], match))
+        out.append({"kind": r["kind"], "match": match, "title": match if r["kind"] == "chat" else str(r.get("title") or match)[:100], "do": r["do"]})
+    return out[:MAX_RULES]
 
 
 def now_ms():
@@ -560,6 +603,10 @@ def broadcast(data, track=False):
 
 
 def shown_mood():
+    return viewer_mood or by_streamer()
+
+
+def by_streamer():
     return face_mood if mood == "neutral" else mood
 
 
@@ -571,8 +618,13 @@ def set_face_mood(name):
         show_mood()
 
 
+def mood_by_hand():
+    """Auch von Zuschauern gewählt zählt: Das Bild soll genau dieses sein, nicht das fürs erkannte Gesicht."""
+    return bool(viewer_mood) or mood != "neutral"
+
+
 def show_mood():
-    broadcast({"mood": shown_mood(), "byHand": mood != "neutral"})
+    broadcast({"mood": shown_mood(), "byHand": mood_by_hand()})
 
 
 def set_afk(kind):
@@ -586,13 +638,14 @@ def set_afk(kind):
 
 
 def run_action(action):
-    global mood, muted
+    global mood, muted, viewer_mood
     if action not in ACTIONS:
         raise UserError("Diesen Befehl gibt es nicht.")
     kind, _, name = action.partition(":")
     if kind == "mood":
         # Dieselbe Stimmung nochmal schaltet zurück auf neutral
         mood = "neutral" if mood == name else name
+        viewer_mood = None  # du hast Vorrang vor den Zuschauern
         show_mood()
     elif kind == "emote":
         broadcast({"emote": name})
@@ -607,11 +660,523 @@ def run_action(action):
         with lock:
             keep_scene()
             return show_scene(int(name))
+    elif kind == "viewers":
+        stop_viewers(name == "stop")
     elif kind == "show":
         write_settings({"show": name})
         broadcast({"sync": True})
     else:
         broadcast({kind: True})
+
+
+# ---------- Zuschauer auf Twitch ----------
+# Der Server spricht selbst mit Twitch. Das Token verlässt ihn nur dorthin, das Dashboard bekommt es nie zu sehen.
+
+viewers = {"next": 0.0, "people": {}, "waiting": deque(), "timer": None, "mood_timer": None, "mood_run": 0}
+twitch = {"run": 0, "status": "off", "code": None, "url": None, "login": None, "points": None, "rewards": [], "error": None}
+twitch_tokens = {}  # access, refresh, user_id, login
+token_lock = threading.RLock()  # immer vor „lock“ nehmen, hier wird auch aufs Netz gewartet
+
+
+class TwitchGone(UserError):
+    """Die Anmeldung gilt nicht mehr, nur eine neue hilft."""
+
+
+def viewer_event(kind, match, person):
+    """Ein Chatbefehl oder eine Einlösung. Chat verfällt während der Pause, bezahlte Einlösungen warten."""
+    with lock:
+        rule = next((r for r in settings["twitch_rules"] if r["kind"] == kind and r["match"] == match), None)
+        if not rule or settings["twitch_stop"]:
+            return
+        now = time.monotonic()
+        if kind == "chat":
+            if viewers["waiting"] or now < viewers["next"] or now < viewers["people"].get(person, 0):
+                return
+            viewers["people"] = {p: until for p, until in viewers["people"].items() if until > now}
+            viewers["people"][person] = now + settings["twitch_user_pause"]
+        elif len(viewers["waiting"]) >= MAX_WAITING:
+            log("Twitch: zu viele Einlösungen auf einmal, eine ausgelassen")
+            return
+        viewers["waiting"].append(rule)
+        viewer_next()
+
+
+def viewer_next():
+    with lock:
+        if viewers["timer"] or not viewers["waiting"]:
+            return
+        left = viewers["next"] - time.monotonic()
+        if left <= 0:
+            rule = viewers["waiting"].popleft()
+            viewers["next"] = time.monotonic() + settings["twitch_pause"]
+            log(f"Twitch: {rule['title']}")
+            viewer_action(rule["do"])
+            left = settings["twitch_pause"]
+        if viewers["waiting"]:
+            viewers["timer"] = later(left, viewer_wake)
+
+
+def viewer_wake():
+    with lock:
+        # Nach einem Notstopp kann noch ein alter Timer ankommen
+        if threading.current_thread() is viewers["timer"]:
+            viewers["timer"] = None
+            viewer_next()
+
+
+def later(seconds, job, *args):
+    timer = threading.Timer(seconds, job, args)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def viewer_action(action):
+    global viewer_mood
+    kind, _, name = action.partition(":")
+    if kind == "emote":
+        broadcast({"emote": name})
+        return
+    with lock:
+        viewer_mood = name
+        viewers["mood_run"] += 1
+        if viewers["mood_timer"]:
+            viewers["mood_timer"].cancel()
+        viewers["mood_timer"] = later(settings["twitch_hold"], viewer_mood_over, viewers["mood_run"])
+    show_mood()
+
+
+def viewer_mood_over(run):
+    global viewer_mood
+    with lock:
+        if run != viewers["mood_run"] or not viewer_mood:
+            return
+        viewer_mood = None
+    show_mood()
+
+
+def stop_viewers(stop):
+    """Notstopp: nichts mehr annehmen, Wartendes verwerfen, Stimmung der Zuschauer zurücknehmen."""
+    global viewer_mood
+    with lock:
+        write_settings({"twitch_stop": stop})
+        viewers["waiting"].clear()
+        if viewers["timer"]:
+            viewers["timer"].cancel()
+            viewers["timer"] = None
+        had, viewer_mood = viewer_mood, None
+    if stop and had:
+        show_mood()
+    broadcast({"sync": True})
+    log("Notstopp: Zuschauer lösen nichts mehr aus" if stop else "Zuschauer dürfen wieder auslösen")
+
+
+def read_tokens():
+    try:
+        saved = json.loads(TWITCH_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    keys = ("access", "refresh", "user_id", "login")
+    return {k: saved[k] for k in keys} if isinstance(saved, dict) and all(isinstance(saved.get(k), str) and saved[k] for k in keys) else {}
+
+
+def save_tokens():
+    DATA.mkdir(exist_ok=True)
+    tmp = TWITCH_FILE.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    # Von Anfang an nur für dich lesbar
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        json.dump(twitch_tokens, f)
+    os.replace(tmp, TWITCH_FILE)
+
+
+def tls():
+    context = ssl.create_default_context()
+    if sys.platform == "darwin" and os.path.exists("/etc/ssl/cert.pem"):
+        context.load_verify_locations("/etc/ssl/cert.pem")  # Python aus der fertigen App findet sonst keine Zertifikate
+    return context
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # sonst ginge das Token an die neue Adresse mit
+
+
+def twitch_http(url, form=None, data=None, headers=None):
+    """Gibt Statuscode und Antwort zurück. Nicht über curl, dort stünde das Token in der Prozessliste."""
+    body = urlencode(form).encode() if form is not None else json.dumps(data).encode() if data is not None else None
+    headers = {**(headers or {}), **({"Content-Type": "application/json"} if data is not None else {})}
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=tls()))
+    try:
+        try:
+            with opener.open(urllib.request.Request(url, body, headers), timeout=15) as r:
+                code, raw = r.status, r.read(2_000_000)
+        except urllib.error.HTTPError as e:
+            code, raw = e.code, e.read(100_000)
+    except (OSError, http.client.HTTPException):  # auch verstümmelte Antworten, etwa von einem WLAN-Portal
+        raise UserError("Twitch ist gerade nicht erreichbar.") from None
+    try:
+        answer = json.loads(raw or b"{}")
+    except ValueError:
+        answer = {}
+    return code, answer if isinstance(answer, dict) else {}
+
+
+def twitch_refresh(old):
+    """Holt ein neues Token. Jedes Refresh-Token gilt nur einmal, darum sofort speichern und nie doppelt fragen."""
+    with token_lock:
+        if twitch_tokens.get("access") != old:
+            return  # hat schon jemand anders erledigt
+        code, got = twitch_http(f"{TWITCH_AUTH}/token", {"client_id": TWITCH_ID, "grant_type": "refresh_token", "refresh_token": twitch_tokens["refresh"]})
+        if code in (400, 401):
+            raise TwitchGone("Die Anmeldung bei Twitch ist abgelaufen. Bitte neu anmelden.")
+        if code != 200 or not got.get("access_token") or not got.get("refresh_token"):
+            raise UserError("Twitch ist gerade nicht erreichbar.")
+        twitch_tokens.update(access=got["access_token"], refresh=got["refresh_token"])
+        save_tokens()
+
+
+def twitch_call(path, data=None):
+    for again in (True, False):
+        token = twitch_tokens.get("access")
+        if not token:
+            raise TwitchGone("Erst bei Twitch anmelden.")
+        code, got = twitch_http(TWITCH_API + path, data=data, headers={"Authorization": f"Bearer {token}", "Client-Id": TWITCH_ID})
+        if code != 401 or not again:
+            return code, got
+        twitch_refresh(token)
+
+
+def twitch_validate():
+    """Twitch verlangt diese Prüfung beim Start und danach stündlich."""
+    for again in (True, False):
+        token = twitch_tokens.get("access")
+        if not token:
+            raise TwitchGone("Erst bei Twitch anmelden.")
+        code, got = twitch_http(f"{TWITCH_AUTH}/validate", headers={"Authorization": f"OAuth {token}"})
+        # Rechtzeitig erneuern, sonst läuft es vor der nächsten Prüfung ab
+        if again and (code == 401 or code == 200 and got.get("expires_in", 0) < 4500):
+            twitch_refresh(token)
+        elif code == 401:
+            raise TwitchGone("Die Anmeldung bei Twitch ist abgelaufen. Bitte neu anmelden.")
+        elif code != 200:
+            raise UserError("Twitch ist gerade nicht erreichbar.")
+        else:
+            return got
+
+
+def twitch_rewards():
+    code, got = twitch_call(f"/channel_points/custom_rewards?broadcaster_id={quote(twitch_tokens.get('user_id', ''))}")
+    if code == 403:  # Kanalpunkte gibt es erst als Affiliate oder Partner
+        twitch.update(points=False, rewards=[])
+    elif code == 200:
+        rewards = [{"id": str(r["id"]), "title": str(r["title"])[:100]} for r in got.get("data", []) if isinstance(r, dict) and r.get("id") and r.get("title")]
+        twitch.update(points=True, rewards=sorted(rewards, key=lambda r: r["title"].casefold())[:100])
+    else:
+        raise UserError("Die Belohnungen lassen sich nicht laden.")
+
+
+def twitch_state():
+    return {"ready": bool(TWITCH_ID), **{k: twitch[k] for k in ("status", "code", "url", "login", "points", "rewards", "error")}}
+
+
+def twitch_new_run(**values):
+    """Ältere Hintergrundläufe merken an der Nummer, dass sie aufhören sollen."""
+    with lock:
+        twitch.update({"run": twitch["run"] + 1, "code": None, "url": None, "error": None, **values})
+        return twitch["run"]
+
+
+def twitch_login():
+    if not TWITCH_ID:
+        raise UserError("In dieser Version fehlt noch die Twitch-Kennung.")
+    if twitch_tokens:
+        raise UserError("Du bist schon angemeldet.")
+    code, got = twitch_http(f"{TWITCH_AUTH}/device", {"client_id": TWITCH_ID, "scopes": TWITCH_SCOPES})
+    if code != 200 or not got.get("device_code") or not got.get("user_code"):
+        raise UserError("Twitch hat die Anmeldung nicht angenommen.")
+    url = str(got.get("verification_uri", ""))
+    if not url.startswith("https://www.twitch.tv/"):
+        url = "https://www.twitch.tv/activate"
+    run = twitch_new_run(status="code", code=str(got["user_code"])[:20], url=url)
+    threading.Thread(target=twitch_wait, args=(run, got), daemon=True).start()
+
+
+def twitch_wait(run, device):
+    """Fragt nach, bis der Code auf twitch.tv bestätigt ist."""
+    pause = max(1, int(device.get("interval") or 5))
+    end = time.monotonic() + int(device.get("expires_in") or 1800)
+    error = "Der Code ist abgelaufen. Bitte nochmal anmelden."
+    while time.monotonic() < end:
+        time.sleep(pause)
+        if twitch["run"] != run:
+            return
+        try:
+            code, got = twitch_http(f"{TWITCH_AUTH}/token", {
+                "client_id": TWITCH_ID, "scopes": TWITCH_SCOPES, "device_code": device["device_code"],
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+        except UserError:
+            continue
+        if code == 200 and got.get("access_token") and got.get("refresh_token"):
+            return twitch_signed_in(run, got)
+        message = str(got.get("message", ""))
+        if message == "slow_down":
+            pause += 5
+        elif code < 500 and message != "authorization_pending":
+            error = "Die Anmeldung hat nicht geklappt. Bitte nochmal versuchen."
+            break
+    with lock:
+        if twitch["run"] == run:
+            twitch_new_run(status="off", error=error)
+
+
+def twitch_signed_in(run, got):
+    try:
+        code, who = twitch_http(f"{TWITCH_AUTH}/validate", headers={"Authorization": f"OAuth {got['access_token']}"})
+    except UserError:
+        code, who = 0, {}
+    with token_lock, lock:
+        if twitch["run"] != run:
+            return
+        if code != 200 or not who.get("user_id") or not who.get("login") or not set(TWITCH_SCOPES.split()) <= set(who.get("scopes") or []):
+            twitch_new_run(status="off", error="Die Anmeldung hat nicht geklappt. Bitte nochmal versuchen.")
+            return
+        twitch_tokens.update(access=got["access_token"], refresh=got["refresh_token"], user_id=str(who["user_id"]), login=str(who["login"]))
+        try:
+            save_tokens()
+        except OSError:
+            log("Die Twitch-Anmeldung lässt sich nicht speichern, sie gilt nur bis zum Beenden")
+    log("Bei Twitch angemeldet")
+    twitch_connect()
+
+
+def twitch_forget(error=None, run=None):
+    """Löscht die Anmeldung und gibt das letzte Token zurück. Mit „run“ nur, wenn inzwischen nichts Neues läuft."""
+    with token_lock, lock:
+        if run is not None and twitch["run"] != run:
+            return None
+        token = twitch_tokens.get("access")
+        twitch_tokens.clear()
+        TWITCH_FILE.unlink(missing_ok=True)
+        twitch_new_run(status="off", login=None, points=None, rewards=[], error=error)
+        return token
+
+
+def twitch_logout():
+    token = twitch_forget()
+    if token:
+        log("Bei Twitch abgemeldet")
+        try:
+            twitch_http(f"{TWITCH_AUTH}/revoke", {"client_id": TWITCH_ID, "token": token})
+        except UserError:
+            pass  # hier ist es gelöscht, bei Twitch läuft es nach vier Stunden ab
+
+
+def twitch_connect():
+    run = twitch_new_run(status="connecting", login=twitch_tokens["login"])
+    threading.Thread(target=twitch_loop, args=(run,), daemon=True).start()
+
+
+def twitch_loop(run):
+    """Hält die Verbindung, nach einem Abbruch mit wachsender Pause."""
+    pause = 2
+    while twitch["run"] == run:
+        began = time.monotonic()
+        error = None
+        try:
+            twitch_session(run)
+        except TwitchGone as e:
+            if twitch_forget(str(e), run):
+                log(str(e))
+            return
+        except UserError as e:
+            error = str(e)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            error = "Die Verbindung zu Twitch ist abgebrochen."
+        with lock:
+            if twitch["run"] != run:
+                return
+            twitch.update(status="connecting", error=error)
+        pause = 2 if time.monotonic() - began > 60 else min(pause * 2, 60)
+        end = time.monotonic() + pause
+        while time.monotonic() < end and twitch["run"] == run:
+            time.sleep(0.5)
+
+
+def twitch_session(run):
+    twitch_validate()
+    twitch_rewards()
+    ws, session = twitch_open(TWITCH_WS)
+    try:
+        me = twitch_tokens.get("user_id", "")
+        wanted = [("channel.chat.message", {"broadcaster_user_id": me, "user_id": me})]
+        if twitch["points"]:
+            wanted.append(("channel.channel_points_custom_reward_redemption.add", {"broadcaster_user_id": me}))
+        for kind, condition in wanted:
+            code, _ = twitch_call("/eventsub/subscriptions", {"type": kind, "version": "1", "condition": condition, "transport": {"method": "websocket", "session_id": session["id"]}})
+            if code not in (202, 409):
+                raise UserError("Twitch hat die Verbindung nicht angenommen.")
+        with lock:
+            if twitch["run"] != run:
+                return
+            twitch.update(status="live", error=None)
+        log("Mit Twitch verbunden")
+        seen = deque(maxlen=500)  # Twitch schickt manches doppelt
+        heard = checked = time.monotonic()
+        while twitch["run"] == run:
+            text = ws.receive(1)
+            now = time.monotonic()
+            if now - checked > 3600:
+                twitch_validate()
+                checked = now
+            if text is None:
+                if now - heard > (session.get("keepalive_timeout_seconds") or 10) + 10:
+                    raise OSError("keine Lebenszeichen")
+                continue
+            heard = now
+            message = json.loads(text)
+            if message["metadata"]["message_type"] == "session_reconnect":
+                # Erst die neue Verbindung, dann die alte leeren und schließen. Die Abos ziehen mit um.
+                old = ws
+                try:
+                    url = message["payload"]["session"]["reconnect_url"]
+                    if urlsplit(url).scheme != urlsplit(TWITCH_WS).scheme:
+                        raise ValueError("unerwartete Adresse")
+                    ws, session = twitch_open(url)
+                    try:
+                        while (text := old.receive(0.3)) is not None:
+                            twitch_message(json.loads(text), seen)
+                    except OSError:
+                        pass  # Twitch war schneller
+                finally:
+                    if old is not ws:
+                        old.close()
+                heard = time.monotonic()
+            else:
+                twitch_message(message, seen)
+    finally:
+        ws.close()
+
+
+def twitch_open(url):
+    """Verbindet und wartet auf die Begrüßung mit der Sitzungsnummer."""
+    ws = WebSocket(url)
+    try:
+        text = ws.receive(15)
+        hello = json.loads(text) if text else {}
+        if hello.get("metadata", {}).get("message_type") != "session_welcome":
+            raise OSError("keine Begrüßung")
+        return ws, hello["payload"]["session"]
+    except BaseException:
+        ws.close()
+        raise
+
+
+def twitch_message(message, seen):
+    meta, payload = message["metadata"], message["payload"]
+    if meta["message_type"] == "revocation":
+        if payload["subscription"].get("status") == "authorization_revoked":
+            raise TwitchGone("Die Erlaubnis wurde bei Twitch entfernt. Bitte neu anmelden.")
+        raise UserError("Twitch hat die Verbindung beendet.")
+    if meta["message_type"] != "notification" or meta["message_id"] in seen:
+        return
+    seen.append(meta["message_id"])
+    event = payload["event"]
+    if meta["subscription_type"] == "channel.chat.message":
+        # Beim gemeinsamen Chat kommen auch Nachrichten aus fremden Kanälen
+        if event.get("source_broadcaster_user_id") not in (None, event["broadcaster_user_id"]):
+            return
+        words_said = event["message"]["text"].split(None, 1)
+        if words_said and words_said[0].startswith("!"):
+            viewer_event("chat", words_said[0].casefold(), event["chatter_user_id"])
+    elif meta["subscription_type"] == "channel.channel_points_custom_reward_redemption.add":
+        viewer_event("reward", event["reward"]["id"], event["user_id"])
+
+
+class WebSocket:
+    """Das Nötigste zum Zuhören. Gesendet wird nur die Antwort auf Pings, mehr erlaubt Twitch nicht."""
+
+    def __init__(self, url):
+        parts = urlsplit(url)
+        secure = parts.scheme == "wss"
+        self.buffer, self.text = b"", b""
+        self.sock = socket.create_connection((parts.hostname, parts.port or (443 if secure else 80)), 15)
+        try:
+            if secure:
+                self.sock = tls().wrap_socket(self.sock, server_hostname=parts.hostname)
+            key = base64.b64encode(os.urandom(16)).decode()
+            path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+            self.sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {parts.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                              f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
+            while b"\r\n\r\n" not in self.buffer:
+                self.more()
+            head, self.buffer = self.buffer.split(b"\r\n\r\n", 1)
+            accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+            lines = head.split(b"\r\n")
+            fields = {k.strip().lower(): v.strip() for k, _, v in (line.partition(b":") for line in lines[1:])}
+            if lines[0].split(b" ")[1:2] != [b"101"] or fields.get(b"sec-websocket-accept") != accept:
+                raise OSError("keine WebSocket-Verbindung")
+        except BaseException:
+            self.close()
+            raise
+
+    def more(self):
+        data = self.sock.recv(65536)
+        if not data:
+            raise OSError("Verbindung geschlossen")
+        self.buffer += data
+        if len(self.buffer) + len(self.text) > 2_000_000:
+            raise OSError("Nachricht zu groß")
+
+    def frame(self):
+        """Nächster vollständiger Rahmen aus dem Puffer als (letzter Teil, Art, Inhalt), sonst None."""
+        b = self.buffer
+        if len(b) < 2:
+            return None
+        size, start = b[1] & 127, 2
+        if size > 125:
+            start = 4 if size == 126 else 10
+            if len(b) < start:
+                return None
+            size = int.from_bytes(b[2:start], "big")
+        if b[1] & 128 or size > 2_000_000:
+            raise OSError("ungültige Nachricht")
+        if len(b) < start + size:
+            return None
+        self.buffer = b[start + size:]
+        return bool(b[0] & 128), b[0] & 15, b[start:start + size]
+
+    def receive(self, timeout):
+        """Nächste Nachricht, oder None, wenn so lange keine kam."""
+        end = time.monotonic() + timeout
+        while True:
+            found = self.frame()
+            if found is None:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return None
+                self.sock.settimeout(left)
+                try:
+                    self.more()
+                except socket.timeout:  # eigener Typ bis Python 3.9
+                    return None
+                continue
+            last, kind, body = found
+            if kind == 8:
+                raise OSError("von Twitch geschlossen")
+            if kind == 9:
+                mask = os.urandom(4)
+                self.sock.settimeout(15)
+                self.sock.sendall(bytes([0x8A, 0x80 | len(body)]) + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(body)))
+            elif kind in (0, 1):
+                self.text += body
+                if last:
+                    text, self.text = self.text.decode("utf-8"), b""
+                    return text
+
+    def close(self):
+        self.sock.close()
+
 
 
 # ---------- Tasten in anderen Programmen ----------
@@ -636,7 +1201,6 @@ def start_hotkeys():
 
 
 def hotkey_process():
-    import urllib.request
     job = json.loads(os.environ["AVATAR_HOTKEYS"])
     base = f"http://127.0.0.1:{job['port']}"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1586,6 +2150,10 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/hotkeys": self.post_hotkeys,
             "/api/profiles": self.post_profile,
             "/api/profiles/load": self.load_profile,
+            "/api/twitch/login": self.post_twitch_login,
+            "/api/twitch/logout": self.post_twitch_logout,
+            "/api/twitch/rewards": self.post_twitch_rewards,
+            "/api/twitch/test": self.post_twitch_test,
             "/api/restart": self.post_restart,
             "/api/quit": self.post_quit,
         }
@@ -1607,6 +2175,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def post_settings(self):
         changes = self.body_json()
+        changes.pop("twitch_stop", None)  # der Notstopp räumt auch auf, darum nur über den Befehl
         before = settings["model"]
         items_before = settings["items"]
         keys_before = [settings[k] for k in ("keys", "global_keys", "modifier")]
@@ -1651,7 +2220,7 @@ class Handler(SimpleHTTPRequestHandler):
                 set_afk("auto")
         else:
             sounds = run_action(str(data.get("do"))) or []
-        return {"sounds": sounds, "muted": muted, "mood": shown_mood(), "moodByHand": mood != "neutral", "afk": afk}
+        return {"sounds": sounds, "muted": muted, "mood": shown_mood(), "moodByHand": mood_by_hand(), "afk": afk}
 
     def post_track(self):
         size = int(self.headers.get("Content-Length") or 0)
@@ -2005,6 +2574,37 @@ class Handler(SimpleHTTPRequestHandler):
         stop_soon(RESTART)
         return {"version": v}
 
+    def post_twitch_login(self):
+        self.body_json()
+        twitch_login()
+        return state()
+
+    def post_twitch_logout(self):
+        self.body_json()
+        twitch_logout()
+        return state()
+
+    def post_twitch_rewards(self):
+        self.body_json()
+        if not twitch_tokens:
+            raise UserError("Erst bei Twitch anmelden.")
+        try:
+            twitch_rewards()
+        except TwitchGone as e:
+            twitch_forget(str(e))
+            raise
+        return state()
+
+    def post_twitch_test(self):
+        """Spielt eine Zuordnung ab, ganz ohne Twitch und ohne Pause."""
+        action = str(self.body_json().get("do"))
+        if action not in VIEWER_ACTIONS:
+            raise UserError("Diesen Befehl gibt es nicht.")
+        if settings["twitch_stop"]:
+            raise UserError("Der Notstopp ist an. Erst wieder freigeben.")
+        viewer_action(action)
+        return state()
+
     def post_restart(self):
         self.body_json()  # lesen, sonst stört der Rest die nächste Anfrage
         log("Neustart aus dem Dashboard")
@@ -2053,9 +2653,10 @@ def state():
             "figureFaces": figure_faces(figure_dir(settings["figure"]))[0] if figure_dir(settings["figure"]) else None,
             "sleep3d": sleep_image(settings["model"]), "sleep2d": sleep_image(settings["figure"]),
             "previous": previous, **scene_names(),
-            "mood": shown_mood(), "moodByHand": mood != "neutral", "faceMood": face_mood, "afk": afk, "muted": muted, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
+            "mood": shown_mood(), "moodByHand": mood_by_hand(), "faceMood": face_mood, "afk": afk, "muted": muted, "obs": sum(x.obs for x in listeners), "obsView": obs_view,
             "obsScene": any(x.kind == "scene" for x in listeners), "obsKinds": sorted({x.kind for x in listeners if x.obs and x.kind in ("2d", "3d")}),
             "hotkeys": {k: hotkeys[k] for k in ("failed", "error", "ready")},
+            "twitch": twitch_state(),
             "windows": [{k: v for k, v in w.items() if k != "seen"} for w in windows.values()],
         }
 
@@ -2135,7 +2736,6 @@ def terminal(url, stopped):
 
 
 def already_running(port):
-    import urllib.request
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(f"http://127.0.0.1:{port}/api/state", timeout=1) as r:
@@ -2194,6 +2794,9 @@ def serve():
     finish_swaps()
     threading.Thread(target=check_update, daemon=True).start()
     start_hotkeys()
+    twitch_tokens.update(read_tokens())
+    if twitch_tokens:
+        twitch_connect()
     if as_app:
         threading.Thread(target=stop_when_unused, daemon=True).start()
     if open_browser:
