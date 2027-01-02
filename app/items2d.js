@@ -1,6 +1,10 @@
-// Gegenstände an 2D-Figuren: Bilder vor oder hinter der Figur.
+// Gegenstände an 2D-Figuren: Bilder, GIFs und Effekte vor oder hinter der Figur.
 // Werte in Anteilen der Figurbreite, Nullpunkt ist die Mitte der Figur.
+import { createEffect, effectOf } from "./effects.js";
+
 export const itemUrl = (file) => (file.startsWith("builtin/") ? "items/" + file.slice(8) : "/api/item?file=" + encodeURIComponent(file));
+
+export const sharp = (w, h) => Math.max(w, h) <= 200;
 
 export function createItems2d(wrap) {
   const layers = {};
@@ -9,26 +13,40 @@ export function createItems2d(wrap) {
     layers[key].className = "items" + (/back/i.test(key) ? " behind" : "");
     wrap.append(layers[key]);
   }
-  const shown = new Map(); // Nummer: Bild
+  const shown = new Map(); // Nummer: Bild oder Zeichenfläche
+  const effects = new Map(); // Nummer: { effect, item }
+  const drop = (n) => {
+    shown.get(n)?.remove();
+    shown.delete(n);
+    effects.delete(n);
+  };
 
   return {
     set(list) {
-      for (const [n, img] of shown) {
-        if (list.some((i) => i.n === n)) continue;
-        img.remove();
-        shown.delete(n);
-      }
+      list = list.filter((i) => i.file !== i.sound); // reine Töne haben kein Bild
+      for (const [n, img] of shown) if (!list.some((i) => i.n === n && i.file === img.dataset.file)) drop(n);
       for (const item of list) {
         let img = shown.get(item.n);
         if (!img) {
-          img = new Image();
-          img.alt = "";
-          img.draggable = false;
+          if (effectOf(item.file)) {
+            const effect = createEffect(item.file);
+            effects.set(item.n, { effect });
+            img = effect.canvas;
+          } else if (/\.fx$/.test(item.file)) continue;
+          else {
+            img = new Image();
+            img.alt = "";
+            img.draggable = false;
+            // Kleine Pixelbilder scharf vergrößern
+            img.onload = () => (img.style.imageRendering = sharp(img.naturalWidth, img.naturalHeight) ? "pixelated" : "");
+            img.src = itemUrl(item.file);
+          }
+          img.dataset.file = item.file;
           shown.set(item.n, img);
         }
-        if (img.dataset.file !== item.file) {
-          img.dataset.file = item.file;
-          img.src = itemUrl(item.file);
+        if (effects.has(item.n)) {
+          effects.get(item.n).item = item;
+          img.style.imageRendering = item.pixel ? "pixelated" : "";
         }
         const layer = layers[item.follow ? (item.behind ? "back" : "front") : item.behind ? "fixedBack" : "fixedFront"];
         if (img.parentNode !== layer) layer.append(img);
@@ -44,6 +62,7 @@ export function createItems2d(wrap) {
     },
     // pose: dieselbe Bewegung wie Kopf oder Figur
     update(pose, opacity) {
+      for (const { effect, item } of effects.values()) if (item.on) effect.update(item);
       for (const [key, el] of Object.entries(layers)) {
         el.style.opacity = opacity;
         if (key.startsWith("fixed")) continue;

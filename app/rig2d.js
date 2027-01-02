@@ -1,5 +1,6 @@
 // Zeigt Avatare aus PNGTuber Plus (.save): bewegte Ebenen aus einzelnen PNGs.
 // Bewegungsregeln nach dem gemeinfreien Original: github.com/kaiakairos/PNGTuber-Plus
+import { t } from "./lang.js";
 const MAX_LAYERS = 200;
 const num = (v, fallback = 0) => (Number.isFinite(Number(v)) && v !== null ? Number(v) : fallback);
 const vec = (v) => {
@@ -13,11 +14,11 @@ export function parseSave(text) {
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new Error("Das ist keine PNGTuber-Plus-Datei.");
+    throw new Error(t("Das ist keine PNGTuber-Plus-Datei."));
   }
   const layers = Object.values(raw || {}).filter((s) => s && s.type === "sprite" && typeof s.imageData === "string");
-  if (!layers.length) throw new Error("In der Datei sind keine eingebetteten Bilder. Den Avatar in PNGTuber Plus neu speichern.");
-  if (layers.length > MAX_LAYERS) throw new Error("Der Avatar hat zu viele Ebenen.");
+  if (!layers.length) throw new Error(t("In der Datei sind keine eingebetteten Bilder. Den Avatar in PNGTuber Plus neu speichern."));
+  if (layers.length > MAX_LAYERS) throw new Error(t("Der Avatar hat zu viele Ebenen."));
   return {
     format: "pngtuber-plus",
     layers: layers
@@ -43,7 +44,7 @@ export async function createRig(data) {
     const img = new Image();
     img.src = "data:image/png;base64," + l.image;
     await img.decode().catch(() => {
-      throw new Error("Ein Bild in der Datei ist beschädigt.");
+      throw new Error(t("Ein Bild in der Datei ist beschädigt."));
     });
     return { ...l, img, w: img.width / l.frames, h: img.height, at: null, rot: 0, sx: 1, sy: 1 };
   }));

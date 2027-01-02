@@ -328,7 +328,8 @@ html.obs,
   z-index: -2;
 }
 
-.items img {
+.items img,
+.items canvas {
   position: absolute;
   top: 50%;
   max-width: none;

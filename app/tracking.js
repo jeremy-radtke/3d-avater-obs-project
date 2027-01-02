@@ -1,3 +1,4 @@
+import { t } from "./lang.js";
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import { createMic, openDevice, findDevice } from "./mic.js";
 import { createEmotion } from "./emotion.js";
@@ -182,9 +183,9 @@ export function resumeCamera(startBtn) {
 }
 
 const MESSAGES = {
-  NotAllowedError: "Zugriff wurde verweigert. Bitte im Browser Kamera und Mikrofon erlauben und nochmal starten.",
-  NotFoundError: "Nichts gefunden. Ist Kamera oder Mikrofon angeschlossen?",
-  NotReadableError: "Kamera oder Mikrofon wird gerade von einem anderen Programm benutzt.",
+  NotAllowedError: t("Zugriff wurde verweigert. Bitte im Browser Kamera und Mikrofon erlauben und nochmal starten."),
+  NotFoundError: t("Nichts gefunden. Ist Kamera oder Mikrofon angeschlossen?"),
+  NotReadableError: t("Kamera oder Mikrofon wird gerade von einem anderen Programm benutzt."),
 };
 MESSAGES.SecurityError = MESSAGES.NotAllowedError;
 MESSAGES.OverconstrainedError = MESSAGES.NotFoundError;
@@ -226,9 +227,9 @@ export function createTracker({ video, onUpdate }) {
   }
 
   async function startCamera() {
-    setStatus("Modell wird geladen (einmalig, danach lokal)...");
+    setStatus(t("Modell wird geladen (einmalig, danach lokal)..."));
     if (!state.landmarker) state.landmarker = await createLandmarker();
-    setStatus("Kamera wird angefragt...");
+    setStatus(t("Kamera wird angefragt..."));
     opened.cam = keyOf(state.input.camDevice);
     const cam = await openDevice("video", { width: { ideal: 640 }, height: { ideal: 480 } }, state.input.camDevice);
     missing.cam = cam.missing;
@@ -256,7 +257,7 @@ export function createTracker({ video, onUpdate }) {
     if (state.input.camera && !state.camera) await startCamera();
     if (mic.on && opened.mic !== keyOf(state.input.micDevice)) mic.stop();
     if (wantMic && !mic.on) {
-      setStatus("Mikrofon wird angefragt...");
+      setStatus(t("Mikrofon wird angefragt..."));
       opened.mic = keyOf(state.input.micDevice);
       missing.mic = await mic.start(state.input.micDevice);
     }
@@ -265,11 +266,11 @@ export function createTracker({ video, onUpdate }) {
 
   function showRunning(text) {
     const gone = [missing.cam && state.camera && state.input.camDevice.label, missing.mic && mic.on && state.input.micDevice.label].filter(Boolean);
-    setStatus(gone.length ? `Nicht angeschlossen: ${gone.join(" und ")}. So lange läuft das Standardgerät.` : text, !gone.length);
+    setStatus(gone.length ? t`Nicht angeschlossen: ${gone.join(t(" und "))}. So lange läuft das Standardgerät.` : text, !gone.length);
   }
 
   function report(err) {
-    setStatus(MESSAGES[err?.name] || "Fehler: " + (err?.message || String(err)));
+    setStatus(MESSAGES[err?.name] || t("Fehler: ") + (err?.message || String(err)));
   }
 
   async function start(startBtn, statusEl) {
@@ -277,17 +278,17 @@ export function createTracker({ video, onUpdate }) {
     startBtn.disabled = true;
     busy = true;
     try {
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error("Die Seite muss über http://127.0.0.1 oder HTTPS laufen.");
-      if (!state.input.camera && state.input.mouth === "camera") throw new Error("Kamera und Mikrofon sind aus. Im Dashboard mindestens eins einschalten.");
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error(t("Die Seite muss über http://127.0.0.1 oder HTTPS laufen."));
+      if (!state.input.camera && state.input.mouth === "camera") throw new Error(t("Kamera und Mikrofon sind aus. Im Dashboard mindestens eins einschalten."));
       await applyInput();
       state.running = true;
       remember(true);
-      startBtn.textContent = "Läuft";
-      showRunning("Läuft. Bild und Ton werden nur auf diesem Rechner ausgewertet, nichts wird gespeichert oder gesendet.");
+      startBtn.textContent = t("Läuft");
+      showRunning(t("Läuft. Bild und Ton werden nur auf diesem Rechner ausgewertet, nichts wird gespeichert oder gesendet."));
     } catch (err) {
       remember(false);
       startBtn.disabled = false;
-      startBtn.textContent = "Starten";
+      startBtn.textContent = t("Starten");
       report(err);
     } finally {
       busy = false;
@@ -308,7 +309,7 @@ export function createTracker({ video, onUpdate }) {
     busy = true;
     try {
       await applyInput();
-      showRunning("Läuft.");
+      showRunning(t("Läuft."));
     } catch (err) {
       failed = key;
       report(err);
@@ -362,7 +363,7 @@ export function createTracker({ video, onUpdate }) {
         faceMeter.hit(ts);
         handleResults(found, state, video, ts);
       } catch (err) {
-        setStatus("Tracking-Fehler: " + (err && err.message ? err.message : String(err)));
+        setStatus(t("Tracking-Fehler: ") + (err && err.message ? err.message : String(err)));
       }
     }
     for (const k of CAM) state.cam[k] = smooth[k].v;
@@ -397,7 +398,7 @@ export function createTracker({ video, onUpdate }) {
     },
     // Für die Messwerte: wie oft das Gesicht ausgewertet wird und wie lange es dauert
     get faceInfo() {
-      return state.camera ? `${faceMeter.rate}/s, ${state.ms.toFixed(0)} ms` : "aus";
+      return state.camera ? `${faceMeter.rate}/s, ${state.ms.toFixed(0)} ms` : t("aus");
     },
     get running() {
       return state.running;

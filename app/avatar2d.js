@@ -1,3 +1,4 @@
+import { t } from "./lang.js";
 import { createTracker, blinkScale, shouldHandleKey, addTrackingSource, resumeCamera, micThreshold, faceValues } from "./tracking.js";
 import { createHandTracker } from "./hands.js";
 import { createArms } from "./arms2d.js";
@@ -183,13 +184,13 @@ function maybeDrawDebug(ts) {
   lastDebugDraw = ts;
   const deg = 57.2958;
   debugEl.textContent =
-    `Bilder ${drawn.rate}/s | Gesicht: ${tracker.faceSeen ? "ja" : "nein"} (${tracker.faceInfo}) | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : "aus"}\n` +
+    t`Bilder ${drawn.rate}/s | Gesicht: ${tracker.faceSeen ? t("ja") : t("nein")} (${tracker.faceInfo}) | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : t("aus")}\n` +
     `yaw ${(S.yaw.v * deg).toFixed(1)}° pitch ${(S.pitch.v * deg).toFixed(1)}° roll ${(S.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${S.jaw.v.toFixed(2)} smile ${S.smile.v.toFixed(2)} blink L${S.blinkL.v.toFixed(2)} R${S.blinkR.v.toFixed(2)}\n` +
     `browIn ${S.browInnerUp.v.toFixed(2)} browOut L${S.browOuterL.v.toFixed(2)} R${S.browOuterR.v.toFixed(2)} down L${S.browDownL.v.toFixed(2)} R${S.browDownR.v.toFixed(2)}\n` +
-    `Blick ${S.gazeX.v.toFixed(2)}/${S.gazeY.v.toFixed(2)}\n` +
-    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${S.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}` +
-    (tracker.emotion ? `\nMiene ${tracker.emotion.name} | ${Object.entries(tracker.emotion.scores).map(([m, v]) => `${m} ${v.toFixed(2)}`).join(" ")} | ab ${(0.75 - 0.5 * (settings.mood_sense ?? 0.6)).toFixed(2)}${settings.neutral_face?.length ? "" : " | nicht kalibriert"}` : "");
+    t`Blick ${S.gazeX.v.toFixed(2)}/${S.gazeY.v.toFixed(2)}\n` +
+    t`Mikro ${tracker.micOn ? t("an") : t("aus")} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${S.jaw.v > 0.12 ? t("offen") : t("zu")} | Vokal ${tracker.micVowel}` +
+    (tracker.emotion ? t`\nMiene ${tracker.emotion.name} | ${Object.entries(tracker.emotion.scores).map(([m, v]) => `${m} ${v.toFixed(2)}`).join(" ")} | ab ${(0.75 - 0.5 * (settings.mood_sense ?? 0.6)).toFixed(2)}${settings.neutral_face?.length ? "" : t(" | nicht kalibriert")}` : "");
 }
 
 // Beim Schlafen ruht die Stimmung, danach kommt sie zurück
@@ -249,12 +250,12 @@ const change = connect("2d", tracker, (state) => {
   if (OBS) handTracker.enabled = settings.hands && react.hands;
   else if (settings.hands !== handTracker.enabled) {
     handTracker.toggle().catch(() => {
-      setStatus("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten.");
+      setStatus(t("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten."));
       save({ hands: false });
     });
   }
 });
-const save = (changes) => change(changes).catch((err) => setStatus("Nicht gespeichert: " + err.message));
+const save = (changes) => change(changes).catch((err) => setStatus(t("Nicht gespeichert: ") + err.message));
 
 window.addEventListener("keydown", (e) => {
   if (!shouldHandleKey(e)) return;

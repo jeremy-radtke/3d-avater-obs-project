@@ -1,9 +1,30 @@
 [
   {
+    "version": "1.18.0",
+    "notes": [
+      "Gegenstände verschieben: Regler für links, rechts, hoch und runter, dazu GIFs, auch animiert am 3D-Avatar",
+      "11 Effekte wie Feuer, Rauch, Explosion und Konfetti, im Pixel-Look oder weich",
+      "Töne: 8 Stück sind dabei, eigene kannst du hochladen und an Gegenstände hängen oder per Taste abspielen",
+      "Szenen wie in OBS: Sets aus Gegenständen, Effekten und Tönen speichern und umschalten",
+      "Oberfläche auf Deutsch oder Englisch, umschaltbar oben rechts"
+    ],
+    "en": [
+      "Move items: sliders for left, right, up and down, plus GIFs, also animated on the 3D avatar",
+      "11 effects like fire, smoke, explosion and confetti, with a pixel look or soft",
+      "Sounds: 8 are included, upload your own, attach them to items or play them with a key",
+      "Scenes like in OBS: save and switch sets of items, effects and sounds",
+      "Interface in German or English, switch at the top right"
+    ]
+  },
+  {
     "version": "1.17.0",
     "notes": [
       "Neue Hände für 2D: Pfote, Pfote mit Krallen und Handschuh, dazu die Comic-Hand in jeder Farbe",
       "Jede Figur merkt sich ihre eigenen Hände, Farben schlägt das Dashboard aus dem Bild vor"
+    ],
+    "en": [
+      "New hands for 2D: paw, paw with claws and glove, plus the comic hand in any color",
+      "Every character remembers its own hands, the dashboard suggests colors from the picture"
     ]
   },
   {
@@ -13,6 +34,12 @@
       "Eigene 2D-Figuren können bis zu 30 Zustände haben statt 10",
       "Jeder Zustand kann sich anders bewegen: hüpfen, schwingen, zittern oder schweben",
       "Taste 7 schaltet den Mund stumm, zum Beispiel wenn du nur mit Freunden redest"
+    ],
+    "en": [
+      "Items: hat, glasses, mug or your own pictures and GLB files on the avatar, on and off with a key",
+      "Your own 2D characters can have up to 30 states instead of 10",
+      "Each state can move differently: bounce, sway, shake or float",
+      "Key 7 mutes the mouth, for example when you only talk to friends"
     ]
   },
   {
@@ -22,6 +49,12 @@
       "Stimmungen zeigen nur noch, was deine Figur wirklich kann, mit ihrem eigenen Bild und Namen",
       "Du wählst pro Figur, welches Bild zu welcher erkannten Miene gehört. Bei unklaren Namen wirst du gefragt",
       "Anleitung mit Live-Balken, damit die Gesichtserkennung bei dir klappt"
+    ],
+    "en": [
+      "Your own sleeping picture for AFK, now in 3D too: picture, animation or sequence, instead of the avatar or on top of it",
+      "Moods only list what your character can really do, with its own picture and name",
+      "You choose per character which picture belongs to which detected expression. If names are unclear, you are asked",
+      "Guide with live bars so that face detection works for you"
     ]
   },
   {
@@ -31,6 +64,12 @@
       "Dafür einmal neu kalibrieren, mit entspanntem Gesicht",
       "Animierte PNG-Figuren: aus .veado, als animiertes PNG oder WebP",
       "Schon importierte .veado-Figuren für Animationen einmal neu importieren"
+    ],
+    "en": [
+      "Detect mood from your face: happy, angry, sad and surprised. Off by default, under “Moods and keys”",
+      "Calibrate once more for it, with a relaxed face",
+      "Animated PNG characters: from .veado, as animated PNG or WebP",
+      "Import existing .veado characters once more to get their animations"
     ]
   },
   {
@@ -39,6 +78,11 @@
       "AFK: Der Avatar schläft ein, wenn du weg bist, und wacht auf, wenn du zurückkommst",
       "Von Hand per Taste 8, Dashboard oder Stream Deck. Von selbst nach einer Zeit, die du einstellst",
       "Eigene PNG-Figuren können ein AFK-Bild bekommen, sonst schließen sie die Augen"
+    ],
+    "en": [
+      "AFK: the avatar falls asleep when you are away and wakes up when you come back",
+      "By hand with key 8, dashboard or Stream Deck. Automatically after a time you set",
+      "Your own PNG characters can get an AFK picture, otherwise they close their eyes"
     ]
   },
   {
@@ -48,6 +92,12 @@
       "Bei zwei Avataren wählst du, wer vorne steht und worauf jeder reagiert",
       "Neue Leistungsstufen: Sparsam, Normal und Flüssig",
       "Dafür in OBS einmal die neue Adresse eintragen, die alte geht weiter"
+    ],
+    "en": [
+      "One OBS address for everything: 2D, 3D, both or none, switchable live",
+      "With two avatars you choose who is in front and what each one reacts to",
+      "New performance levels: Saver, Normal and Smooth",
+      "Enter the new address in OBS once, the old one keeps working"
     ]
   },
   {
@@ -56,6 +106,11 @@
       "Neuer Name: Aus „3D-Avatar“ wird „VTuber Engine“",
       "Modelle, Einstellungen und OBS-Quellen bleiben, wie sie sind",
       "Die App selbst heißt erst nach einem neuen Download anders, nötig ist er nicht"
+    ],
+    "en": [
+      "New name: “3D-Avatar” becomes “VTuber Engine”",
+      "Models, settings and OBS sources stay as they are",
+      "The app itself only changes its name after a new download, which isn't required"
     ]
   },
   {
@@ -64,6 +119,11 @@
       "Zustände einer 2D-Figur anderen Stimmungen zuordnen und tauschen",
       "Zustände lassen sich umbenennen",
       "Passen die Namen beim Import nicht, hilft dir das Programm gleich beim Zuordnen"
+    ],
+    "en": [
+      "Assign and swap the states of a 2D character between moods",
+      "States can be renamed",
+      "If names don't match during import, the program helps you assign them right away"
     ]
   },
   {
@@ -71,6 +131,10 @@
     "notes": [
       "Patch Notes: Beim Update siehst du, was neu ist",
       "Alle bisherigen Neuerungen stehen unter „Programm“"
+    ],
+    "en": [
+      "Patch notes: you see what's new when you update",
+      "All previous changes are listed under “Program”"
     ]
   },
   {
@@ -79,6 +143,11 @@
       "Avatar frei in der OBS-Szene platzieren: Position, Größe und Spiegeln",
       "Mikrofon per „Einpegeln“ automatisch auf die eigene Stimme einstellen",
       "Mundformen aus der Stimme besser erkannt"
+    ],
+    "en": [
+      "Place the avatar freely in the OBS scene: position, size and mirroring",
+      "Set the microphone level to your own voice automatically",
+      "Mouth shapes are detected better from your voice"
     ]
   },
   {
@@ -86,12 +155,19 @@
     "notes": [
       "Kamera und Mikrofon im Dashboard auswählen",
       "Ist das gewählte Gerät nicht angeschlossen, läuft das Standardgerät weiter"
+    ],
+    "en": [
+      "Choose camera and microphone in the dashboard",
+      "If the selected device isn't connected, the default device keeps running"
     ]
   },
   {
     "version": "1.6.0",
     "notes": [
       "Vorschaubilder für alle 3D-Modelle und 2D-Figuren"
+    ],
+    "en": [
+      "Preview pictures for all 3D models and 2D characters"
     ]
   },
   {
@@ -99,6 +175,10 @@
     "notes": [
       "Der Mund folgt beim Reden den Silben",
       "A, E, I, O und U formen den Mund, erkannt aus deiner Stimme"
+    ],
+    "en": [
+      "The mouth follows your syllables while you talk",
+      "A, E, I, O and U shape the mouth, detected from your voice"
     ]
   },
   {
@@ -109,6 +189,13 @@
       "Kalibrieren, falls die Kamera schräg steht",
       "Figuren aus veadotube (.veado) importieren",
       "Für Tasten in Spielen die App einmal neu herunterladen"
+    ],
+    "en": [
+      "Transparent avatar in OBS, without green screen and cropping",
+      "Moods on F1 to F10 and freely assignable keys",
+      "Calibrate if the camera is at an angle",
+      "Import characters from veadotube (.veado)",
+      "Download the app once more to use keys in games"
     ]
   }
 ]

@@ -1,3 +1,4 @@
+import { t } from "./lang.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
@@ -35,7 +36,6 @@ const NO_HANDS = { left: null, right: null };
 let react = ALL; // einschränken geht nur auf der OBS-Seite
 const zoom = () => (OBS ? 1 : settings.zoom);
 let settings = { background: "dark", hands: false, zoom: 1, view: "portrait" };
-const items = createItems3d();
 const sleep = createSleep();
 let afk = null;
 let faceMood = "neutral"; // was der Server als erkannt kennt
@@ -62,6 +62,7 @@ const zzz = createZzz(wrap);
 const sleepImage = createSleepImage(wrap);
 
 const scene = new THREE.Scene();
+const items = createItems3d(scene);
 
 // Kamera vor dem Gesicht (+Z), Ausschnitt Kopf bis Brust
 const camera = new THREE.PerspectiveCamera(25, window.innerWidth / window.innerHeight, 0.1, 500); // weit genug für 20 % Größe
@@ -164,10 +165,10 @@ async function showModel(id, url) {
   if (id === currentModel) return;
   currentModel = id;
   const name = id.split("/")[1];
-  setStatus(name + " wird geladen ...");
+  setStatus(name + t(" wird geladen ..."));
   try {
     const v = await loadVrmUrl(url);
-    if (!v) throw new Error("kein VRM-Avatar");
+    if (!v) throw new Error(t("kein VRM-Avatar"));
     if (id !== currentModel) {
       VRMUtils.deepDispose(v.scene);
       return;
@@ -175,11 +176,11 @@ async function showModel(id, url) {
     removeVrm();
     vrm = v;
     addVrm(vrm);
-    setStatus(tracker.running ? "Läuft." : name + " ist bereit. Jetzt starten.", true);
+    setStatus(tracker.running ? t("Läuft.") : name + t(" ist bereit. Jetzt starten."), true);
     tellReady("3d");
   } catch (err) {
     if (id === currentModel) {
-      setStatus(name + " lässt sich nicht laden. Bitte im Dashboard ein anderes Modell wählen.");
+      setStatus(name + t(" lässt sich nicht laden. Bitte im Dashboard ein anderes Modell wählen."));
       tellReady("3d");
     }
   }
@@ -316,12 +317,12 @@ function maybeDrawDebug(ts) {
   const deg = 57.2958;
   const v = tracker.values;
   debugEl.textContent =
-    `Bilder ${drawn.rate}/s | Gesicht: ${tracker.faceSeen ? "ja" : "nein"} (${tracker.faceInfo}) | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : "aus"}\n` +
+    t`Bilder ${drawn.rate}/s | Gesicht: ${tracker.faceSeen ? t("ja") : t("nein")} (${tracker.faceInfo}) | Hände: ${handTracker.enabled ? handTracker.ms.toFixed(0) + " ms" : t("aus")}\n` +
     `yaw ${(v.yaw.v * deg).toFixed(1)}° pitch ${(v.pitch.v * deg).toFixed(1)}° roll ${(v.roll.v * deg).toFixed(1)}°\n` +
     `jaw ${v.jaw.v.toFixed(2)} smile ${v.smile.v.toFixed(2)} blink L${v.blinkL.v.toFixed(2)} R${v.blinkR.v.toFixed(2)}\n` +
-    `Blick ${v.gazeX.v.toFixed(2)}/${v.gazeY.v.toFixed(2)}\n` +
-    `Mikro ${tracker.micOn ? "an" : "aus"} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${v.jaw.v > 0.12 ? "offen" : "zu"} | Vokal ${tracker.micVowel}` +
-    (tracker.emotion ? `\nMiene ${tracker.emotion.name} | ${Object.entries(tracker.emotion.scores).map(([m, v]) => `${m} ${v.toFixed(2)}`).join(" ")} | ab ${(0.75 - 0.5 * (settings.mood_sense ?? 0.6)).toFixed(2)}${settings.neutral_face?.length ? "" : " | nicht kalibriert"}` : "");
+    t`Blick ${v.gazeX.v.toFixed(2)}/${v.gazeY.v.toFixed(2)}\n` +
+    t`Mikro ${tracker.micOn ? t("an") : t("aus")} | Pegel ${tracker.micDb.toFixed(1)} dB | Schwellwert ${micThreshold(settings.mic ?? 0.7).toFixed(0)} dB | Mund ${v.jaw.v > 0.12 ? t("offen") : t("zu")} | Vokal ${tracker.micVowel}` +
+    (tracker.emotion ? t`\nMiene ${tracker.emotion.name} | ${Object.entries(tracker.emotion.scores).map(([m, v]) => `${m} ${v.toFixed(2)}`).join(" ")} | ab ${(0.75 - 0.5 * (settings.mood_sense ?? 0.6)).toFixed(2)}${settings.neutral_face?.length ? "" : t(" | nicht kalibriert")}` : "");
 }
 
 // Abstand, bei dem der ganze Körper mit etwas Luft zum Springen ins Bild passt
@@ -422,12 +423,12 @@ const change = connect("3d", tracker, (state) => {
   if (OBS) handTracker.enabled = settings.hands && react.hands;
   else if (settings.hands !== handTracker.enabled) {
     handTracker.toggle().catch(() => {
-      setStatus("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten.");
+      setStatus(t("Die Handerkennung lässt sich nicht laden. Internet prüfen und nochmal einschalten."));
       save({ hands: false });
     });
   }
 });
-const save = (changes) => change(changes).catch((err) => setStatus("Nicht gespeichert: " + err.message));
+const save = (changes) => change(changes).catch((err) => setStatus(t("Nicht gespeichert: ") + err.message));
 
 // Gehen mit gehaltenen Pfeiltasten, Shift zum Rennen
 const held = new Set();

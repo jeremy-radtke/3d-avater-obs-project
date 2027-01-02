@@ -1,0 +1,66 @@
+# Builds the Mac app and Windows EXE and publishes them as a release.
+# Runs as soon as VERSION has a new number on main.
+name: Build app
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            file: VTuber-Engine-macOS.zip
+            program: dist/VTuber Engine.app/Contents/MacOS/VTuber-Engine
+          - os: windows-latest
+            file: VTuber-Engine-Windows.exe
+            program: dist/VTuber-Engine.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyinstaller==6.22.3 pillow
+      - run: python -m PyInstaller --noconfirm build/avatar.spec
+      - name: Start the app and check it
+        run: python build/test_app.py "${{ matrix.program }}"
+        env:
+          PYTHONUTF8: "1"
+      - if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent "dist/VTuber Engine.app" ${{ matrix.file }}
+      - if: runner.os == 'Windows'
+        run: copy dist\VTuber-Engine.exe ${{ matrix.file }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.file }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          tag="v$(tr -d '[:space:]' < VERSION)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "VTuber Engine ${tag#v}" --notes "Mac: run the command from the README. Windows: download the EXE and double-click it."
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}

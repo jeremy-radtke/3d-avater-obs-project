@@ -1,13 +1,90 @@
-// Gegenstände an 3D-Modellen: GLB-Dateien oder Bilder, befestigt an Kopf, Brust oder Hand.
+// Gegenstände an 3D-Modellen: GLB-Dateien, Bilder, GIFs oder Effekte, befestigt an Kopf, Brust, Hand oder fest im Raum.
 // Alle Maße in Kopfgrößen des Modells, damit dieselben Werte bei großen und kleinen Figuren passen.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { itemUrl } from "./items2d.js";
+import { itemUrl, sharp } from "./items2d.js";
+import { createEffect, effectOf } from "./effects.js";
 
 const BONES = { head: ["head"], chest: ["upperChest", "chest", "spine"], left: ["leftHand", "leftLowerArm"], right: ["rightHand", "rightLowerArm"] };
 const DEG = Math.PI / 180;
 const loader = new GLTFLoader();
 const textures = new THREE.TextureLoader();
+
+// Bild auf einer Fläche mit Kantenlänge 1
+function plane(map, w, h, soft) {
+  map.colorSpace = THREE.SRGBColorSpace;
+  const k = 1 / Math.max(w, h);
+  // alphaTest lässt Haare und Bild sauber ineinandergreifen, weicher Rauch würde damit ausgestanzt
+  const material = new THREE.MeshBasicMaterial({ map, transparent: true, alphaTest: soft ? 0.01 : 0.05, depthWrite: !soft, side: THREE.DoubleSide, toneMapped: false });
+  return new THREE.Mesh(new THREE.PlaneGeometry(w * k, h * k), material);
+}
+function crisp(map) {
+  map.magFilter = map.minFilter = THREE.NearestFilter;
+  map.generateMipmaps = false;
+}
+
+// Bewegte GIFs, PNGs und WebPs: Bild für Bild auf eine Zeichenfläche. null heißt: steht still oder der Browser kann es nicht.
+async function loadAnimated(file) {
+  if (!("ImageDecoder" in window)) return null;
+  const res = await fetch(itemUrl(file));
+  const type = res.headers.get("Content-Type") || "";
+  if (!res.ok || !(await ImageDecoder.isTypeSupported(type))) return null;
+  const decoder = new ImageDecoder({ data: await res.arrayBuffer(), type });
+  await decoder.tracks.ready; // erst danach steht die Anzahl der Bilder fest
+  await decoder.completed;
+  const count = decoder.tracks.selectedTrack?.frameCount || 1;
+  if (count < 2) return decoder.close(), null;
+  const canvas = document.createElement("canvas");
+  const g = canvas.getContext("2d");
+  const map = new THREE.CanvasTexture(canvas);
+  let index = 0;
+  let next = 0;
+  let busy = false;
+  async function step() {
+    busy = true;
+    try {
+      const { image } = await decoder.decode({ frameIndex: index });
+      if (!canvas.dataset.ready) {
+        const k = Math.min(1, 640 / Math.max(image.displayWidth, image.displayHeight));
+        canvas.width = Math.max(1, Math.round(image.displayWidth * k));
+        canvas.height = Math.max(1, Math.round(image.displayHeight * k));
+        canvas.dataset.ready = 1;
+      }
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(image, 0, 0, canvas.width, canvas.height);
+      // Nach einer Pause nicht alles nachholen
+      next = Math.max(next, performance.now() - 200) + (image.duration || 100000) / 1000;
+      image.close();
+      map.needsUpdate = true;
+      index = (index + 1) % count;
+    } catch {
+      next = Infinity; // kaputtes Bild: beim letzten guten stehen bleiben
+    } finally {
+      busy = false;
+    }
+  }
+  await step();
+  if (sharp(canvas.width, canvas.height)) crisp(map);
+  const mesh = plane(map, canvas.width, canvas.height);
+  mesh.userData = { tick: () => !busy && performance.now() >= next && step(), close: () => decoder.close() };
+  return mesh;
+}
+function loadEffect(file) {
+  const effect = createEffect(file);
+  const map = new THREE.CanvasTexture(effect.canvas);
+  map.generateMipmaps = false;
+  map.minFilter = THREE.LinearFilter;
+  let width = 0;
+  const mesh = plane(map, 1, effect.h, true);
+  mesh.userData.tick = (item) => {
+    if (!effect.update(item)) return;
+    map.magFilter = item.pixel ? THREE.NearestFilter : THREE.LinearFilter;
+    if (width && width !== effect.canvas.width) map.dispose(); // andere Größe braucht einen neuen Speicherplatz
+    width = effect.canvas.width;
+    map.needsUpdate = true;
+  };
+  return mesh;
+}
 
 // Auf Kantenlänge 1 bringen und mittig setzen
 async function loadObject(file) {
@@ -20,14 +97,17 @@ async function loadObject(file) {
     scene.position.copy(box.getCenter(new THREE.Vector3())).multiplyScalar(-k);
     scene.scale.setScalar(k);
     root.add(scene);
+  } else if (/\.fx$/i.test(file)) {
+    if (effectOf(file)) root.add(loadEffect(file));
   } else {
-    const map = await textures.loadAsync(itemUrl(file));
-    map.colorSpace = THREE.SRGBColorSpace;
-    const { width: w, height: h } = map.image;
-    const k = 1 / Math.max(w, h);
-    // alphaTest lässt Haare und Bild sauber ineinandergreifen
-    const material = new THREE.MeshBasicMaterial({ map, transparent: true, alphaTest: 0.05, side: THREE.DoubleSide, toneMapped: false });
-    root.add(new THREE.Mesh(new THREE.PlaneGeometry(w * k, h * k), material));
+    const moving = /\.svg$/i.test(file) ? null : await loadAnimated(file).catch(() => null);
+    if (moving) root.add(moving);
+    else {
+      const map = await textures.loadAsync(itemUrl(file));
+      const { width: w, height: h } = map.image;
+      if (sharp(w, h)) crisp(map);
+      root.add(plane(map, w, h));
+    }
   }
   root.traverse((o) => o.isMesh && (o.frustumCulled = false));
   return root;
@@ -35,6 +115,7 @@ async function loadObject(file) {
 function dispose(object) {
   object.removeFromParent();
   object.traverse((o) => {
+    o.userData.close?.();
     o.geometry?.dispose();
     for (const m of [o.material].flat()) {
       if (!m) continue;
@@ -44,7 +125,7 @@ function dispose(object) {
   });
 }
 
-export function createItems3d() {
+export function createItems3d(room) {
   let anchors = null; // Halter an den Knochen, ausgerichtet wie der Bildschirm in der Grundhaltung
   let list = [];
   let unit = 0.2; // eine Kopfgröße in Metern
@@ -73,7 +154,14 @@ export function createItems3d() {
     attach(vrm, headSize) {
       unit = headSize;
       anchors = {};
+      // Fest im Raum: bleibt stehen, wenn sich der Avatar bewegt, zum Beispiel als Hintergrund
+      const head = vrm.humanoid?.getRawBoneNode("head");
+      const stage = new THREE.Group();
       vrm.scene.updateMatrixWorld(true);
+      if (head) head.getWorldPosition(stage.position);
+      stage.scale.setScalar(headSize);
+      room.add(stage);
+      anchors.stage = stage;
       for (const [name, bones] of Object.entries(BONES)) {
         const bone = bones.map((b) => vrm.humanoid?.getRawBoneNode(b)).find(Boolean);
         if (!bone) continue;
@@ -89,10 +177,11 @@ export function createItems3d() {
     // Vor dem Entfernen des Modells, sonst räumt es die Gegenstände mit weg
     detach() {
       shown.forEach((e) => e.object?.removeFromParent());
+      anchors?.stage.removeFromParent();
       anchors = null;
     },
     set(items) {
-      list = items;
+      list = items.filter((i) => i.file !== i.sound); // reine Töne haben kein Bild
       for (const [n, e] of shown) {
         if (list.some((i) => i.n === n && i.file === e.file)) continue;
         if (e.object) dispose(e.object);
@@ -122,6 +211,7 @@ export function createItems3d() {
         if (!e.object) continue;
         e.grow += ((e.item.on ? 1 : 0) - e.grow) * (1 - Math.exp(-dt * 14));
         e.object.visible = e.grow > 0.02;
+        if (e.item.on) for (const o of e.object.children) o.userData.tick?.(e.item);
         e.object.scale.setScalar(Math.max(0.001, e.item.size * e.grow));
       }
     },
