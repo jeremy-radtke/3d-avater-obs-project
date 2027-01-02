@@ -72,7 +72,7 @@ RAW_URL = os.environ.get("AVATAR_RAW_URL", f"https://raw.githubusercontent.com/{
 NEU_URL = os.environ.get("AVATAR_NEU_URL", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/app/neu.json")
 ZIP_URL = os.environ.get("AVATAR_ZIP_URL", f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}")
 # Öffentliche Kennung der bei Twitch registrierten App (Typ „Public“), kein Geheimnis
-TWITCH_ID = os.environ.get("AVATAR_TWITCH_ID", "")
+TWITCH_ID = os.environ.get("AVATAR_TWITCH_ID", "xuh77h23uomn4f1vjc8ve2ifynj0zy")
 TWITCH_AUTH = os.environ.get("AVATAR_TWITCH_AUTH", "https://id.twitch.tv/oauth2")
 TWITCH_API = os.environ.get("AVATAR_TWITCH_API", "https://api.twitch.tv/helix")
 TWITCH_WS = os.environ.get("AVATAR_TWITCH_WS", "wss://eventsub.wss.twitch.tv/ws")
