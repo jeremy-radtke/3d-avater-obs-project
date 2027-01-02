@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.19.1",
+    "notes": [
+      "Twitch: Die Anmeldung ist jetzt freigeschaltet"
+    ],
+    "en": [
+      "Twitch: sign-in now works"
+    ]
+  },
+  {
     "version": "1.19.0",
     "notes": [
       "Twitch: Zuschauer lösen Stimmungen und Emotes per Chatbefehl oder Kanalpunkte aus, du ordnest sie im Dashboard zu",
