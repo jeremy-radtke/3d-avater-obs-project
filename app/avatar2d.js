@@ -6,6 +6,7 @@ import { createFigure } from "./figure2d.js";
 import { connect, applyBackground, onCommand, sendCommand, actionFor, run, tellReady, answerDrags, OBS, PREVIEW } from "./link.js";
 import { createRemote, share, setReact } from "./remote.js";
 import { createItems2d } from "./items2d.js";
+import { viewerItems } from "./effects.js";
 import { createMood } from "./mood.js";
 import { createMoodReport } from "./emotion.js";
 import { createWatch, createSleep, createZzz, createSleepImage } from "./afk.js";
@@ -242,7 +243,7 @@ const change = connect("2d", tracker, (state) => {
   faceMood = state.faceMood;
   setAfk(state.afk);
   place.set(PREVIEW ? [0.5, 0, 0.85, 0] : settings.place_2d);
-  items.set(settings.items.filter((i) => i.avatar === settings.figure));
+  items.set([...settings.items.filter((i) => i.avatar === settings.figure), ...viewerItems("2d", state)]);
   applyBackground(settings.background, tracker.running);
   document.body.classList.toggle("with-hands", settings.hands);
   document.body.style.setProperty("--zoom", settings.zoom);

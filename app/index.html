@@ -450,7 +450,7 @@
 
     <section id="twitch">
       <h2>Twitch</h2>
-      <p class="note">Zuschauer lösen Stimmungen und Emotes aus, per Chatbefehl, Kanalpunkte, Follow oder Sub. Ohne Anmeldung ist alles aus.</p>
+      <p class="note">Zuschauer lösen Stimmungen, Emotes, Effekte und Töne aus, per Chatbefehl, Kanalpunkte, Follow oder Sub. Ohne Anmeldung ist alles aus.</p>
       <div class="box">
         <div class="row">
           <button type="button" id="twitchStop" aria-pressed="false">Notstopp</button>
@@ -478,6 +478,7 @@
           <select id="twitchReward" aria-label="Belohnung" hidden></select>
           <button type="button" id="twitchReload" class="quiet" hidden>Belohnungen neu laden</button>
           <select id="twitchDo" aria-label="Aktion"></select>
+          <select id="twitchSound" aria-label="Ton zum Effekt" hidden></select>
           <button type="submit">Hinzufügen</button>
         </form>
         <p id="twitchFormMessage" class="message" role="status"></p>
@@ -491,7 +492,7 @@
         <label class="slider" for="twitch_user_pause"><span><b>Pause pro Person im Chat</b><output for="twitch_user_pause"></output></span>
           <input type="range" id="twitch_user_pause" min="0" max="600" step="5" />
         </label>
-        <label class="slider" for="twitch_hold"><span><b>So lange bleibt eine Stimmung</b><output for="twitch_hold"></output></span>
+        <label class="slider" for="twitch_hold"><span><b>So lange bleiben Stimmung und Dauereffekt</b><output for="twitch_hold"></output></span>
           <input type="range" id="twitch_hold" min="3" max="120" step="1" />
         </label>
         <p class="note">Chatbefehle und Follows während der Pause verfallen. Eingelöste Kanalpunkte und Subs warten, bis sie dran sind. Der Notstopp verwirft auch alles Wartende, Punkte gibst du bei Twitch zurück.</p>

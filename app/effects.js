@@ -262,3 +262,28 @@ export function createEffect(file) {
     },
   };
 }
+
+// Explosionen und Konfetti bringen ihren Ton gleich mit
+const START_SOUND = { explosion: "bumm", konfetti: "tusch", puff: "plopp" };
+// Startwerte, damit die Beispiele gleich richtig sitzen
+const START = {
+  "2d": { feuer: { y: 0.5, size: 0.7, behind: true }, feuerwand: { y: -0.35, size: 1.5, follow: false }, rauch: { y: 0.55, size: 0.6, behind: true },
+    glitzer: { y: 0.1, size: 1.2 }, herzen: { y: 0.4, size: 0.8 }, aura: { y: 0.05, size: 1.7, behind: true }, regen: { y: 0.45, size: 0.9 }, schnee: { size: 1.5, follow: false },
+    explosion: { size: 1.6, follow: false }, konfetti: { y: 0.1, size: 1.8, follow: false }, puff: { size: 1.3, follow: false },
+    partyhut: { y: 0.47, size: 0.36 }, brille: { y: 0.07, size: 0.48 }, tasse: { x: 0.34, y: -0.34, size: 0.26, follow: false } },
+  "3d": {
+    feuer: { y: 1.25, z: -0.2, size: 1.7 }, feuerwand: { anchor: "stage", y: -0.6, z: 1.2, size: 4 }, rauch: { y: 1.4, size: 1.3 }, glitzer: { z: 0.9, size: 2.6 },
+    herzen: { y: 0.9, z: 0.7, size: 1.6 }, aura: { anchor: "chest", z: -0.8, size: 5 }, regen: { y: 1.5, z: 0.3, size: 2 }, schnee: { anchor: "stage", z: 1.2, size: 4 },
+    explosion: { anchor: "stage", z: 1.2, size: 4 }, konfetti: { anchor: "stage", y: 0.7, z: 1.2, size: 4.5 }, puff: { anchor: "stage", z: 1.2, size: 3 },
+    partyhut: { y: 1.15, size: 0.9 }, brille: { y: 0.23, z: 0.6, size: 0.75, front: true }, tasse: { anchor: "chest", x: 0.7, y: -0.1, z: 0.9, size: 0.6 } },
+};
+
+const builtinName = (file) => /^builtin\/(\w+)/.exec(file)?.[1];
+export const soundOf = (file) => (START_SOUND[builtinName(file)] ? `builtin/${START_SOUND[builtinName(file)]}.wav` : "");
+// Ein Gegenstand mit allen Werten, so wie er neu auf der Bühne liegt
+export const startItem = (kind, file) => ({
+  file, name: "", anchor: "head", x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, on: true, follow: true, behind: false, front: false, pixel: true, auto: false, sound: "", volume: 0.7, play: 0,
+  ...(START[kind][builtinName(file)] || (kind === "3d" ? { y: 1, size: 0.8 } : { y: 0.3, size: 0.35 })),
+});
+// Was Zuschauer gerade ausgelöst haben. Der Server nummeriert ab 1001, damit es keinem eigenen Gegenstand in die Quere kommt.
+export const viewerItems = (kind, state) => (state.viewerEffects || []).map(({ n, file, play }) => ({ ...startItem(kind, file), n, play }));
